@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bomb, Crosshair, RefreshCw, Repeat, Wind } from 'lucide-react';
 import { WEAPONS } from '../game/constants';
+import { haptic } from '../game/haptics';
 import { WeaponId } from '../game/types';
 import { getLogicalRect, toLogical } from '../game/viewport';
 
@@ -28,6 +29,7 @@ interface TouchControlsProps {
 }
 
 const STICK_RADIUS = 42;
+const STICK_DEAD_ZONE = 0.1;
 const FIRE_DRAG_RADIUS = 60;
 
 const SAFE_L = 'var(--safe-left, 0px)';
@@ -120,8 +122,55 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const [fireActive, setFireActive] = useState(false);
   const [fireKnob, setFireKnob] = useState({ x: 0, y: 0 });
+  const [fireAim, setFireAim] = useState<{ active: boolean; angleDeg: number; dist: number }>({
+    active: false,
+    angleDeg: 0,
+    dist: 0,
+  });
+
+  const onMoveRef = useRef(onMove);
+  const onFireChangeRef = useRef(onFireChange);
+  const onAimVectorRef = useRef(onAimVector);
+  onMoveRef.current = onMove;
+  onFireChangeRef.current = onFireChange;
+  onAimVectorRef.current = onAimVector;
+
+  useEffect(() => {
+    const resetAllControls = () => {
+      movePointerId.current = null;
+      moveOriginRef.current = null;
+      setMoveStick({ active: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0 });
+      onMoveRef.current(0, 0);
+
+      firePointerId.current = null;
+      fireAimingRef.current = false;
+      fireCenterRef.current = null;
+      setFireKnob({ x: 0, y: 0 });
+      setFireAim({ active: false, angleDeg: 0, dist: 0 });
+      setFireActive(false);
+      onFireChangeRef.current(false);
+      onAimVectorRef.current(false, 0, 0);
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) resetAllControls();
+    };
+    const onBlur = () => resetAllControls();
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   const wSpec = WEAPONS[weapon];
+  const ammoRatio = magMax > 0 ? Math.max(0, Math.min(1, mag / magMax)) : 0;
+  const ringRatio = reloading ? Math.max(0, Math.min(1, reloadProgress)) : ammoRatio;
+  const ringColor = reloading ? '#fbbf24' : ammoRatio <= 0.25 ? '#f87171' : wSpec.color;
+  const fireLabel = reloading ? 'RELOAD' : mag <= 0 ? 'EMPTY' : 'FIRE';
+  const ammoCirc = 2 * Math.PI * 47;
   const dashReady = dashCooldown <= 0.05;
   const dashPct = dashMaxCooldown > 0 ? Math.max(0, Math.min(1, dashCooldown / dashMaxCooldown)) : 0;
   const grenadeReady = grenadeCooldown <= 0.05;
@@ -172,7 +221,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       STICK_RADIUS
     );
     setMoveStick((prev) => ({ ...prev, knobX: dx, knobY: dy }));
-    onMove(nx, ny);
+    const stickMag = Math.hypot(nx, ny);
+    if (stickMag < STICK_DEAD_ZONE) {
+      onMove(0, 0);
+    } else {
+      const k = (stickMag - STICK_DEAD_ZONE) / (1 - STICK_DEAD_ZONE) / stickMag;
+      onMove(nx * k, ny * k);
+    }
   };
 
   const onMoveEnd = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -198,7 +253,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
       rotated
     );
     fireAimingRef.current = false;
+    setFireAim({ active: false, angleDeg: 0, dist: 0 });
     setFireActive(true);
+    haptic(8);
     onFireChange(true);
   };
 
@@ -215,6 +272,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (rawDist > 12) {
       fireAimingRef.current = true;
       setFireKnob({ x: dx * 0.55, y: dy * 0.55 });
+      setFireAim({
+        active: true,
+        angleDeg: (Math.atan2(dy, dx) * 180) / Math.PI,
+        dist: Math.min(rawDist, FIRE_DRAG_RADIUS),
+      });
       onAimVector(true, nx, ny);
     }
   };
@@ -227,6 +289,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     fireAimingRef.current = false;
     fireCenterRef.current = null;
     setFireKnob({ x: 0, y: 0 });
+    setFireAim({ active: false, angleDeg: 0, dist: 0 });
     setFireActive(false);
     onFireChange(false);
     if (wasAiming) onAimVector(false, 0, 0);
@@ -235,14 +298,19 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const circ = 2 * Math.PI * 24;
   const tap =
-    (fn: () => void) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    (fn: () => void, hapticPattern?: number | number[]) =>
+    (e: React.PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
       e.stopPropagation();
+      if (hapticPattern !== undefined) haptic(hapticPattern);
       fn();
     };
 
   return (
-    <div className="touch-none-strict pointer-events-none fixed inset-0 z-20 select-none overflow-hidden">
+    <div
+      onContextMenu={(e) => e.preventDefault()}
+      className="touch-none-strict pointer-events-none fixed inset-0 z-20 select-none overflow-hidden"
+    >
       {/* FIRE button */}
       <button
         type="button"
@@ -264,9 +332,50 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             : `0 0 0 2px ${wSpec.color}cc, 0 8px 24px -8px ${wSpec.glow}`,
         }}
       >
+        {/* Ammo / Reload progress ring */}
+        <svg
+          className="pointer-events-none absolute -rotate-90"
+          style={{ inset: -5 }}
+          viewBox="0 0 100 100"
+        >
+          <circle
+            cx="50"
+            cy="50"
+            r="47"
+            fill="none"
+            stroke="rgba(255,255,255,0.16)"
+            strokeWidth="4"
+          />
+          <circle
+            cx="50"
+            cy="50"
+            r="47"
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            strokeDasharray={ammoCirc}
+            strokeDashoffset={ammoCirc * (1 - ringRatio)}
+            style={{ transition: 'stroke-dashoffset 90ms linear' }}
+          />
+        </svg>
+
+        {/* Glowing aim direction line while dragging FIRE */}
+        {fireAim.active && (
+          <div
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[3px] origin-left rounded-full"
+            style={{
+              width: `${Math.max(36, fireAim.dist * 0.9)}px`,
+              backgroundColor: wSpec.color,
+              boxShadow: `0 0 10px ${wSpec.glow}, 0 0 4px ${wSpec.color}`,
+              transform: `translateY(-50%) rotate(${fireAim.angleDeg}deg) translateX(${layout.fireSize / 2 + 8}px)`,
+            }}
+          />
+        )}
+
         <Crosshair className="h-5 w-5 text-white drop-shadow" />
         <span className="font-display mt-0.5 text-[11px] font-extrabold leading-none tracking-wider text-white drop-shadow">
-          FIRE
+          {fireLabel}
         </span>
       </button>
 
@@ -312,7 +421,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={tap(onSwapWeapon)}
+          onPointerDown={tap(onSwapWeapon, 8)}
           aria-label="Switch weapon"
           className="touch-none-strict col-span-2 flex w-[92px] flex-col items-center rounded-xl bg-slate-950/70 px-2 py-1.5 backdrop-blur-md active:scale-95"
           style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}99, 0 0 14px -6px ${wSpec.glow}` }}
@@ -346,7 +455,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={tap(onGrenade)}
+          onPointerDown={tap(onGrenade, [14, 30, 14])}
           aria-label="Throw grenade"
           className={`touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md active:scale-95 ${
             grenadeReady
@@ -380,7 +489,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={tap(onReload)}
+          onPointerDown={tap(onReload, 10)}
           aria-label="Reload weapon"
           className="touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/70 text-amber-300 ring-1 ring-amber-400/60 backdrop-blur-md active:scale-95"
         >
@@ -404,7 +513,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={tap(onDash)}
+          onPointerDown={tap(onDash, 18)}
           aria-label="Dash"
           className={`touch-none-strict relative col-span-2 flex h-10 w-[92px] items-center justify-center gap-1.5 overflow-hidden rounded-full backdrop-blur-md active:scale-95 ${
             dashReady

@@ -209,6 +209,49 @@ export default function App() {
     engineRef.current?.resize(true);
   }, [isPortrait]);
 
+  useEffect(() => {
+    if (phase !== 'PLAYING' || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      return;
+    }
+
+    let sentinel: WakeLockSentinel | null = null;
+    let active = true;
+
+    const requestWakeLock = async () => {
+      if (!active || document.hidden) return;
+      try {
+        const next = await navigator.wakeLock.request('screen');
+        if (!active) {
+          void next.release().catch(() => {
+            // Ignore release errors
+          });
+          return;
+        }
+        sentinel = next;
+      } catch {
+        // Ignore wake lock failures (battery saver, unsupported, or denied)
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) void requestWakeLock();
+    };
+
+    void requestWakeLock();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (sentinel) {
+        void sentinel.release().catch(() => {
+          // Ignore release errors
+        });
+        sentinel = null;
+      }
+    };
+  }, [phase]);
+
   const handleToggleTouchHud = () => {
     setShowTouchHud((prev) => {
       const next = !prev;
