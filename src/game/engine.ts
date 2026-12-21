@@ -15,6 +15,7 @@ import {
   DASH_DURATION,
   DASH_SPEED,
   EMOTE_DURATION,
+  EMOTE_MAP,
   GRENADE_COOLDOWN,
   GRENADE_DAMAGE,
   GRENADE_FUSE,
@@ -275,6 +276,7 @@ export class GameEngine {
   private fireCooldowns = new Map<string, number>();
   private reloadTimers = new Map<string, number>();
   private remoteInputs = new Map<string, InputPayload>();
+  private remoteInputTimes = new Map<string, number>();
 
   private projectiles: Projectile[] = [];
   private grenades: GrenadeEntity[] = [];
@@ -990,6 +992,7 @@ export class GameEngine {
     this.fireCooldowns.clear();
     this.reloadTimers.clear();
     this.remoteInputs.clear();
+    this.remoteInputTimes.clear();
     this.projectiles = [];
     this.grenades = [];
     this.beams = [];
@@ -1095,8 +1098,53 @@ export class GameEngine {
           this.mapId
         );
       } else if (msg.type === 'input') {
-        this.remoteInputs.set(fromPeerId, msg.payload);
+        const raw = msg.payload as Partial<InputPayload> | null | undefined;
+        if (!raw || typeof raw !== 'object') return;
+        const sender = this.players.get(fromPeerId);
+        const prev = this.remoteInputs.get(fromPeerId);
+        let moveX =
+          typeof raw.moveX === 'number' && Number.isFinite(raw.moveX) ? raw.moveX : 0;
+        let moveY =
+          typeof raw.moveY === 'number' && Number.isFinite(raw.moveY) ? raw.moveY : 0;
+        const mag = Math.hypot(moveX, moveY);
+        if (mag > 1) {
+          moveX /= mag;
+          moveY /= mag;
+        }
+        const aimAngle =
+          typeof raw.aimAngle === 'number' && Number.isFinite(raw.aimAngle)
+            ? raw.aimAngle
+            : sender
+              ? sender.aimAngle
+              : (prev?.aimAngle ?? 0);
+        const weapon =
+          typeof raw.weapon === 'string' &&
+          Object.prototype.hasOwnProperty.call(WEAPONS, raw.weapon)
+            ? (raw.weapon as WeaponId)
+            : sender
+              ? sender.weapon
+              : 'rifle';
+        const seq =
+          typeof raw.seq === 'number' && Number.isFinite(raw.seq) ? raw.seq : (prev?.seq ?? 0);
+        this.remoteInputs.set(fromPeerId, {
+          moveX,
+          moveY,
+          aimAngle,
+          firing: raw.firing === true,
+          dash: raw.dash === true,
+          reload: raw.reload === true,
+          throwGrenade: raw.throwGrenade === true,
+          weapon,
+          seq,
+        });
+        this.remoteInputTimes.set(fromPeerId, performance.now());
       } else if (msg.type === 'emote') {
+        if (
+          typeof msg.emote !== 'string' ||
+          !Object.prototype.hasOwnProperty.call(EMOTE_MAP, msg.emote)
+        ) {
+          return;
+        }
         const sender = this.players.get(fromPeerId);
         if (sender) {
           sender.activeEmote = { emote: msg.emote, timer: EMOTE_DURATION, maxTimer: EMOTE_DURATION };
@@ -1182,6 +1230,7 @@ export class GameEngine {
     this.lobbyMembers = this.lobbyMembers.filter((m) => m.id !== peerId);
     this.players.delete(peerId);
     this.remoteInputs.delete(peerId);
+    this.remoteInputTimes.delete(peerId);
     if (this.role === 'host') {
       this.net.broadcast({
         type: 'lobby_update',
@@ -2141,9 +2190,16 @@ export class GameEngine {
         input = this.computeSmartBotInput(p, dt);
       } else {
         const remote = this.remoteInputs.get(p.id);
-        if (remote) {
+        const lastInputAt = this.remoteInputTimes.get(p.id) ?? 0;
+        if (remote && performance.now() - lastInputAt <= 1500) {
           input = remote;
         } else {
+          this.emptyRemoteInputBuf.moveX = 0;
+          this.emptyRemoteInputBuf.moveY = 0;
+          this.emptyRemoteInputBuf.firing = false;
+          this.emptyRemoteInputBuf.dash = false;
+          this.emptyRemoteInputBuf.reload = false;
+          this.emptyRemoteInputBuf.throwGrenade = false;
           this.emptyRemoteInputBuf.aimAngle = p.aimAngle;
           this.emptyRemoteInputBuf.weapon = p.weapon;
           input = this.emptyRemoteInputBuf;
@@ -2213,6 +2269,14 @@ export class GameEngine {
 
       p.x += p.vx * dt;
       p.y += p.vy * dt;
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+        const spawnIdx = Math.max(0, this.lobbyMembers.findIndex((m) => m.id === p.id));
+        const sp = SPAWN_POINTS[spawnIdx % SPAWN_POINTS.length];
+        p.x = sp.x;
+        p.y = sp.y;
+        p.vx = 0;
+        p.vy = 0;
+      }
       if (Math.hypot(p.vx, p.vy) > 20) p.walkPhase += dt * 15;
 
       p.x = clamp(p.x, 22 + PLAYER_RADIUS, ARENA_WIDTH - 22 - PLAYER_RADIUS);

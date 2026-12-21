@@ -57,6 +57,29 @@ export const EMOTE_ORDER: EmoteType[] = ['cool', 'fire', 'laugh', 'gg'];
 export const PEER_PREFIX = 'bzm-arena-v1-';
 export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
+export const ICE_SERVERS: RTCIceServer[] = (() => {
+  const servers: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+  const turnUrl = (import.meta.env.VITE_TURN_URL as string | undefined)?.trim();
+  if (turnUrl) {
+    const urls = turnUrl
+      .split(',')
+      .map((u) => u.trim())
+      .filter(Boolean);
+    if (urls.length > 0) {
+      const turnServer: RTCIceServer = { urls: urls.length === 1 ? urls[0] : urls };
+      const turnUser = (import.meta.env.VITE_TURN_USER as string | undefined)?.trim();
+      const turnPass = (import.meta.env.VITE_TURN_PASS as string | undefined)?.trim();
+      if (turnUser) turnServer.username = turnUser;
+      if (turnPass) turnServer.credential = turnPass;
+      servers.push(turnServer);
+    }
+  }
+  return servers;
+})();
+
 export const MAPS: Record<MapId, MapSpec> = {
   neon: {
     id: 'neon',

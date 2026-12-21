@@ -33,7 +33,22 @@
       href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
       rel="stylesheet"
     />
-    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+    <script>
+      window.__loadPeerFallback = function () {
+        if (window.Peer || document.getElementById('peerjs-fallback')) return;
+        var s = document.createElement('script');
+        s.id = 'peerjs-fallback';
+        s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+        s.async = true;
+        document.head.appendChild(s);
+      };
+    </script>
+    <script
+      src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
+      defer
+      onerror="window.__loadPeerFallback()"
+      onload="if(!window.Peer)window.__loadPeerFallback()"
+    ></script>
   </head>
   <body class="bg-[#080e1c] text-slate-100 antialiased selection:bg-cyan-400/30">
     <div id="root"></div>

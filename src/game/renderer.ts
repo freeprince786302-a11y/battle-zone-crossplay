@@ -40,6 +40,38 @@ const HIT_MARKER_DIRS: ReadonlyArray<readonly [number, number]> = [
 
 const SPAWN_COLORS = ['#22d3ee', '#f59e0b', '#c084fc', '#34d399'];
 
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 export interface RenderState {
   mapId: MapId;
   quality: GraphicsQuality;
@@ -187,27 +219,110 @@ export class ArenaRenderer {
       this.paintNeonFloor(ctx);
     }
 
-    // Pre-bake static metal wall drop shadows directly onto the offscreen floor cache
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.5)';
-    for (let i = 0; i < ARENA_WALLS.length; i++) {
-      const wall = ARENA_WALLS[i];
-      if (wall.kind === 'metal') ctx.fillRect(wall.x + 8, wall.y + 10, wall.w, wall.h);
-    }
+    // Soft layered drop shadows + tight contact shadow beneath static metal walls
+    this.paintBakedWallShadows(ctx, mapId);
 
-    // Pre-bake static health pod base discs
+    // Pre-bake physically integrated health pod base discs
     for (let i = 0; i < HEALTH_PODS.length; i++) {
       const pod = HEALTH_PODS[i];
-      ctx.fillStyle = '#0f2424';
+      const halo = ctx.createRadialGradient(pod.x, pod.y, pod.radius * 0.5, pod.x, pod.y, pod.radius * 1.9);
+      halo.addColorStop(0, 'rgba(16, 185, 129, 0.16)');
+      halo.addColorStop(0.55, 'rgba(16, 185, 129, 0.05)');
+      halo.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(pod.x, pod.y, pod.radius * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Recessed outer housing shadow
+      ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
+      ctx.beginPath();
+      ctx.arc(pod.x, pod.y, pod.radius + 5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Brushed inner disc
+      const padGrad = ctx.createRadialGradient(
+        pod.x - pod.radius * 0.25,
+        pod.y - pod.radius * 0.25,
+        4,
+        pod.x,
+        pod.y,
+        pod.radius
+      );
+      padGrad.addColorStop(0, '#14302e');
+      padGrad.addColorStop(0.75, '#0d2121');
+      padGrad.addColorStop(1, '#071414');
+      ctx.fillStyle = padGrad;
       ctx.strokeStyle = '#10b981';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(pod.x, pod.y, pod.radius, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+
+      // Subtle inner mounting ring + bolts
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(pod.x, pod.y, pod.radius - 7, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+      for (let b = 0; b < 6; b++) {
+        const ang = (b * Math.PI) / 3 + Math.PI / 6;
+        ctx.beginPath();
+        ctx.arc(
+          pod.x + Math.cos(ang) * (pod.radius - 3.5),
+          pod.y + Math.sin(ang) * (pod.radius - 3.5),
+          1.3,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+      }
     }
 
     this.floorCaches[mapId] = c;
     return c;
+  }
+
+  private paintBakedWallShadows(ctx: CanvasRenderingContext2D, mapId: MapId): void {
+    const tint = mapId === 'lava' ? '12, 4, 2' : mapId === 'space' ? '4, 6, 18' : '2, 6, 18';
+    const layers = [
+      { ox: 14, oy: 18, pad: 8, alpha: 0.06, r: 10 },
+      { ox: 11, oy: 14, pad: 6, alpha: 0.08, r: 9 },
+      { ox: 8, oy: 11, pad: 4, alpha: 0.11, r: 8 },
+      { ox: 6, oy: 8, pad: 2, alpha: 0.15, r: 7 },
+      { ox: 3, oy: 5, pad: 1, alpha: 0.2, r: 6 },
+    ];
+
+    for (let i = 0; i < ARENA_WALLS.length; i++) {
+      const wall = ARENA_WALLS[i];
+      if (wall.kind !== 'metal') continue;
+
+      for (let l = 0; l < layers.length; l++) {
+        const layer = layers[l];
+        ctx.fillStyle = `rgba(${tint}, ${layer.alpha})`;
+        drawRoundedRectPath(
+          ctx,
+          wall.x + layer.ox - layer.pad * 0.5,
+          wall.y + layer.oy - layer.pad * 0.5,
+          wall.w + layer.pad,
+          wall.h + layer.pad,
+          layer.r
+        );
+        ctx.fill();
+      }
+
+      // Tight contact ambient-occlusion shadow where wall meets floor
+      ctx.fillStyle = `rgba(${tint}, 0.52)`;
+      drawRoundedRectPath(ctx, wall.x - 1.5, wall.y - 1, wall.w + 4.5, wall.h + 4.5, 6);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(${tint}, 0.42)`;
+      ctx.lineWidth = 2;
+      drawRoundedRectPath(ctx, wall.x - 0.5, wall.y - 0.5, wall.w + 2, wall.h + 2, 5);
+      ctx.stroke();
+    }
   }
 
   private paintNeonFloor(ctx: CanvasRenderingContext2D): void {
@@ -217,14 +332,15 @@ export class ArenaRenderer {
       120,
       ARENA_WIDTH / 2,
       ARENA_HEIGHT / 2,
-      ARENA_WIDTH * 0.65
+      ARENA_WIDTH * 0.68
     );
-    baseGrad.addColorStop(0, '#142033');
-    baseGrad.addColorStop(0.6, '#0d1526');
-    baseGrad.addColorStop(1, '#080e1a');
+    baseGrad.addColorStop(0, '#131f31');
+    baseGrad.addColorStop(0.58, '#0c1424');
+    baseGrad.addColorStop(1, '#070c17');
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
+    // Subtle organic moss/turf undertones beneath weathered decking
     const grassZones = [
       { x: 180, y: 170, rx: 190, ry: 120 },
       { x: ARENA_WIDTH - 180, y: 170, rx: 190, ry: 120 },
@@ -235,9 +351,9 @@ export class ArenaRenderer {
     ];
     for (const z of grassZones) {
       const g = ctx.createRadialGradient(z.x, z.y, 12, z.x, z.y, z.rx);
-      g.addColorStop(0, 'rgba(30, 56, 44, 0.72)');
-      g.addColorStop(0.65, 'rgba(24, 44, 36, 0.42)');
-      g.addColorStop(1, 'rgba(24, 44, 36, 0)');
+      g.addColorStop(0, 'rgba(24, 48, 42, 0.45)');
+      g.addColorStop(0.65, 'rgba(18, 36, 33, 0.24)');
+      g.addColorStop(1, 'rgba(18, 36, 33, 0)');
       ctx.save();
       ctx.translate(z.x, z.y);
       ctx.scale(1, z.ry / z.rx);
@@ -255,9 +371,9 @@ export class ArenaRenderer {
     ];
     for (const d of dirtZones) {
       const dg = ctx.createRadialGradient(d.x, d.y, 20, d.x, d.y, d.rx);
-      dg.addColorStop(0, 'rgba(54, 46, 40, 0.34)');
-      dg.addColorStop(0.65, 'rgba(42, 37, 36, 0.18)');
-      dg.addColorStop(1, 'rgba(42, 37, 36, 0)');
+      dg.addColorStop(0, 'rgba(48, 41, 38, 0.24)');
+      dg.addColorStop(0.65, 'rgba(36, 33, 33, 0.12)');
+      dg.addColorStop(1, 'rgba(36, 33, 33, 0)');
       ctx.save();
       ctx.translate(d.x, d.y);
       ctx.scale(1, d.ry / d.rx);
@@ -268,7 +384,13 @@ export class ArenaRenderer {
       ctx.restore();
     }
 
-    this.paintFloorNoiseAndGrid(ctx, 'rgba(56, 189, 248, 0.06)', 'rgba(56, 189, 248, 0.16)', '#22d3ee');
+    this.paintFloorNoiseAndGrid(
+      ctx,
+      'rgba(56, 189, 248, 0.06)',
+      'rgba(56, 189, 248, 0.16)',
+      '#22d3ee',
+      'neon'
+    );
   }
 
   private paintLavaFloor(ctx: CanvasRenderingContext2D): void {
@@ -278,46 +400,40 @@ export class ArenaRenderer {
       100,
       ARENA_WIDTH / 2,
       ARENA_HEIGHT / 2,
-      ARENA_WIDTH * 0.65
+      ARENA_WIDTH * 0.68
     );
-    baseGrad.addColorStop(0, '#2b1b18');
-    baseGrad.addColorStop(0.6, '#1f1413');
-    baseGrad.addColorStop(1, '#130b0b');
+    baseGrad.addColorStop(0, '#261816');
+    baseGrad.addColorStop(0.58, '#1b1111');
+    baseGrad.addColorStop(1, '#100909');
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
-    // Subtle glowing magma seams across basalt slabs
-    ctx.strokeStyle = 'rgba(249, 115, 22, 0.24)';
-    ctx.lineWidth = 3;
-    const cracks = [
-      [[80, 380], [210, 420], [340, 390], [450, 470]],
-      [[ARENA_WIDTH - 90, 360], [ARENA_WIDTH - 240, 400], [ARENA_WIDTH - 360, 370]],
-      [[580, 80], [640, 170], [720, 140], [780, 260]],
-      [[600, ARENA_HEIGHT - 80], [680, ARENA_HEIGHT - 160], [760, ARENA_HEIGHT - 130]],
-    ];
-    for (const c of cracks) {
-      ctx.beginPath();
-      c.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
-      ctx.stroke();
-    }
-
-    // Scorched slag pools near corners
+    // Subtle deep magma heat undertones near corners and center
     const glowSpots = [
-      { x: 200, y: 180, r: 170 },
-      { x: ARENA_WIDTH - 200, y: ARENA_HEIGHT - 180, r: 170 },
-      { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2, r: 220 },
+      { x: 200, y: 180, r: 190 },
+      { x: ARENA_WIDTH - 200, y: ARENA_HEIGHT - 180, r: 190 },
+      { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2, r: 240 },
+      { x: ARENA_WIDTH - 240, y: 200, r: 165 },
+      { x: 240, y: ARENA_HEIGHT - 200, r: 165 },
     ];
     for (const s of glowSpots) {
       const g = ctx.createRadialGradient(s.x, s.y, 10, s.x, s.y, s.r);
-      g.addColorStop(0, 'rgba(234, 88, 12, 0.16)');
-      g.addColorStop(1, 'rgba(234, 88, 12, 0)');
+      g.addColorStop(0, 'rgba(234, 88, 12, 0.12)');
+      g.addColorStop(0.55, 'rgba(154, 52, 18, 0.05)');
+      g.addColorStop(1, 'rgba(154, 52, 18, 0)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    this.paintFloorNoiseAndGrid(ctx, 'rgba(251, 146, 60, 0.065)', 'rgba(251, 146, 60, 0.18)', '#f97316');
+    this.paintFloorNoiseAndGrid(
+      ctx,
+      'rgba(251, 146, 60, 0.065)',
+      'rgba(251, 146, 60, 0.18)',
+      '#f97316',
+      'lava'
+    );
   }
 
   private paintSpaceFloor(ctx: CanvasRenderingContext2D): void {
@@ -327,47 +443,105 @@ export class ArenaRenderer {
       100,
       ARENA_WIDTH / 2,
       ARENA_HEIGHT / 2,
-      ARENA_WIDTH * 0.65
+      ARENA_WIDTH * 0.68
     );
-    baseGrad.addColorStop(0, '#1e273e');
-    baseGrad.addColorStop(0.65, '#131a2f');
-    baseGrad.addColorStop(1, '#0b1022');
+    baseGrad.addColorStop(0, '#192238');
+    baseGrad.addColorStop(0.62, '#10172b');
+    baseGrad.addColorStop(1, '#090d1d');
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
 
     // Sleek brushed metallic orbital bulkhead corridors
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.065)';
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.05)';
     ctx.fillRect(100, 100, ARENA_WIDTH - 200, 90);
     ctx.fillRect(100, ARENA_HEIGHT - 190, ARENA_WIDTH - 200, 90);
     ctx.fillRect(190, 260, 150, ARENA_HEIGHT - 520);
     ctx.fillRect(ARENA_WIDTH - 340, 260, 150, ARENA_HEIGHT - 520);
 
-    // Starlight rim dots near perimeter
-    let seed = 8831;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-    for (let i = 0; i < 160; i++) {
-      const sx = rand() * ARENA_WIDTH;
-      const sy = rand() * ARENA_HEIGHT;
-      if (sx > 120 && sx < ARENA_WIDTH - 120 && sy > 120 && sy < ARENA_HEIGHT - 120) continue;
-      ctx.fillStyle = rand() < 0.5 ? 'rgba(226, 232, 240, 0.45)' : 'rgba(167, 139, 250, 0.45)';
-      ctx.fillRect(sx, sy, 2, 2);
-    }
+    // Cold blue overhead bulkhead reflection bands
+    const coldTop = ctx.createLinearGradient(0, 90, 0, 210);
+    coldTop.addColorStop(0, 'rgba(96, 165, 250, 0)');
+    coldTop.addColorStop(0.5, 'rgba(96, 165, 250, 0.055)');
+    coldTop.addColorStop(1, 'rgba(96, 165, 250, 0)');
+    ctx.fillStyle = coldTop;
+    ctx.fillRect(80, 90, ARENA_WIDTH - 160, 120);
+    ctx.fillRect(80, ARENA_HEIGHT - 210, ARENA_WIDTH - 160, 120);
 
-    this.paintFloorNoiseAndGrid(ctx, 'rgba(167, 139, 250, 0.075)', 'rgba(196, 181, 253, 0.18)', '#a78bfa');
+    this.paintFloorNoiseAndGrid(
+      ctx,
+      'rgba(167, 139, 250, 0.075)',
+      'rgba(196, 181, 253, 0.18)',
+      '#a78bfa',
+      'space'
+    );
   }
 
   private paintFloorNoiseAndGrid(
     ctx: CanvasRenderingContext2D,
     gridColor: string,
     crossColor: string,
-    rimColor: string
+    rimColor: string,
+    mapId: MapId = 'neon'
   ): void {
+    const seed = mapId === 'lava' ? 4242 : mapId === 'space' ? 8831 : 1337;
+    const rand = mulberry32(seed);
     const tile = 70;
+    const cols = Math.ceil(ARENA_WIDTH / tile);
+    const rows = Math.ceil(ARENA_HEIGHT / tile);
+
+    // 1. Beveled metal floor plates with per-tile brightness variance (+-3%) and corner rivets
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        const px = gx * tile;
+        const py = gy * tile;
+        const variance = (rand() - 0.5) * 0.06; // -0.03 to +0.03
+        if (variance > 0) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${variance.toFixed(4)})`;
+          ctx.fillRect(px + 1, py + 1, tile - 2, tile - 2);
+        } else {
+          ctx.fillStyle = `rgba(0, 0, 0, ${(-variance * 1.4).toFixed(4)})`;
+          ctx.fillRect(px + 1, py + 1, tile - 2, tile - 2);
+        }
+
+        // Subtle recessed seam shadow
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(px + 0.5, py + 0.5, tile - 1, tile - 1);
+
+        // Top-left light bevel edge
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.045)';
+        ctx.beginPath();
+        ctx.moveTo(px + 1.5, py + tile - 2);
+        ctx.lineTo(px + 1.5, py + 1.5);
+        ctx.lineTo(px + tile - 2, py + 1.5);
+        ctx.stroke();
+
+        // Bottom-right dark bevel edge
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+        ctx.beginPath();
+        ctx.moveTo(px + tile - 1.5, py + 2);
+        ctx.lineTo(px + tile - 1.5, py + tile - 1.5);
+        ctx.lineTo(px + 2, py + tile - 1.5);
+        ctx.stroke();
+
+        // Tiny corner bolts / rivets
+        const rivetOffset = 6;
+        ctx.fillStyle = 'rgba(203, 213, 225, 0.08)';
+        ctx.fillRect(px + rivetOffset, py + rivetOffset, 2, 2);
+        ctx.fillRect(px + tile - rivetOffset - 2, py + rivetOffset, 2, 2);
+        ctx.fillRect(px + rivetOffset, py + tile - rivetOffset - 2, 2, 2);
+        ctx.fillRect(px + tile - rivetOffset - 2, py + tile - rivetOffset - 2, 2, 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.fillRect(px + rivetOffset + 1, py + rivetOffset + 1, 1.2, 1.2);
+        ctx.fillRect(px + tile - rivetOffset - 1, py + rivetOffset + 1, 1.2, 1.2);
+        ctx.fillRect(px + rivetOffset + 1, py + tile - rivetOffset - 1, 1.2, 1.2);
+        ctx.fillRect(px + tile - rivetOffset - 1, py + tile - rivetOffset - 1, 1.2, 1.2);
+      }
+    }
+
+    // Crisp faint theme tint along plate seams
     ctx.strokeStyle = gridColor;
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 0.8;
     for (let x = 0; x <= ARENA_WIDTH; x += tile) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -381,8 +555,43 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
+    // 2. Map-specific material surface details (baked over plates, below wear & landmarks)
+    if (mapId === 'neon') {
+      this.paintNeonSurfaceDetails(ctx, rand);
+    } else if (mapId === 'lava') {
+      this.paintLavaSurfaceDetails(ctx, rand);
+    } else {
+      this.paintSpaceSurfaceDetails(ctx, rand);
+    }
+
+    // 3. Surface grain (thousands of tiny low-alpha speckles for realistic micro-texture)
+    for (let i = 0; i < 4200; i++) {
+      const sx = rand() * ARENA_WIDTH;
+      const sy = rand() * ARENA_HEIGHT;
+      const bright = rand() > 0.48;
+      const sz = rand() > 0.88 ? 2 : 1;
+      const alpha = bright ? 0.015 + rand() * 0.032 : 0.02 + rand() * 0.045;
+      if (mapId === 'lava' && bright) {
+        ctx.fillStyle = `rgba(180, 145, 130, ${alpha.toFixed(3)})`;
+      } else if (mapId === 'space' && bright) {
+        ctx.fillStyle = `rgba(186, 206, 245, ${alpha.toFixed(3)})`;
+      } else {
+        ctx.fillStyle = bright
+          ? `rgba(210, 225, 245, ${alpha.toFixed(3)})`
+          : `rgba(0, 0, 0, ${alpha.toFixed(3)})`;
+      }
+      ctx.fillRect(sx, sy, sz, sz);
+    }
+
+    // 4. Wear & damage: worn paths, oil/dirt stains, scuffs, scratches
+    this.paintFloorWear(ctx, rand, mapId);
+
+    // 5. Industrial floor details: cables/pipes, vents, floor drains, edge hazard stripes
+    this.paintFloorDetails(ctx, rand, mapId);
+
+    // Subtle tile junction crosshairs
     ctx.strokeStyle = crossColor;
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.1;
     for (let x = tile; x < ARENA_WIDTH; x += tile * 2) {
       for (let y = tile; y < ARENA_HEIGHT; y += tile * 2) {
         ctx.beginPath();
@@ -394,17 +603,35 @@ export class ArenaRenderer {
       }
     }
 
+    // 6. Emissive light pools on floor around center ring & spawn points
     const cx = ARENA_WIDTH / 2;
     const cy = ARENA_HEIGHT / 2;
+    const centerGlow = ctx.createRadialGradient(cx, cy, 40, cx, cy, 310);
+    centerGlow.addColorStop(0, `${rimColor}1c`);
+    centerGlow.addColorStop(0.55, `${rimColor}09`);
+    centerGlow.addColorStop(1, `${rimColor}00`);
+    ctx.fillStyle = centerGlow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 310, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Physically integrated center circle landmark
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.strokeStyle = `${rimColor}2c`;
-    ctx.lineWidth = 3;
+    // Recessed outer ring shadow groove
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.arc(0, 0, 175, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = `${rimColor}18`;
+    ctx.strokeStyle = `${rimColor}38`;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(0, 0, 175, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = `${rimColor}1c`;
     ctx.lineWidth = 14;
     ctx.setLineDash([28, 18]);
     ctx.beginPath();
@@ -412,45 +639,717 @@ export class ArenaRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+    // Recessed armored center disc
+    const discGrad = ctx.createRadialGradient(-24, -24, 10, 0, 0, 118);
+    discGrad.addColorStop(0, 'rgba(30, 41, 59, 0.36)');
+    discGrad.addColorStop(0.7, 'rgba(15, 23, 42, 0.48)');
+    discGrad.addColorStop(1, 'rgba(2, 6, 23, 0.56)');
+    ctx.fillStyle = discGrad;
     ctx.beginPath();
     ctx.arc(0, 0, 118, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = `${rimColor}22`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 114, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
 
+    // Physically integrated spawn rings with soft colored light pools
     for (let i = 0; i < 4 && i < SPAWN_POINTS.length; i++) {
       const sp = SPAWN_POINTS[i];
+      const spColor = SPAWN_COLORS[i];
+      const spGlow = ctx.createRadialGradient(sp.x, sp.y, 6, sp.x, sp.y, 92);
+      spGlow.addColorStop(0, `${spColor}22`);
+      spGlow.addColorStop(0.5, `${spColor}0b`);
+      spGlow.addColorStop(1, `${spColor}00`);
+      ctx.fillStyle = spGlow;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 92, 0, Math.PI * 2);
+      ctx.fill();
+
       ctx.save();
       ctx.translate(sp.x, sp.y);
-      ctx.strokeStyle = `${SPAWN_COLORS[i]}33`;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 39, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = `${spColor}3b`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, 38, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = `${SPAWN_COLORS[i]}0d`;
+      ctx.fillStyle = `${spColor}0f`;
       ctx.fill();
-      ctx.strokeStyle = `${SPAWN_COLORS[i]}44`;
+
+      ctx.strokeStyle = `${spColor}44`;
       ctx.setLineDash([8, 8]);
       ctx.beginPath();
       ctx.arc(0, 0, 28, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Tiny recessed floor bolts around spawn pad
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
+      for (let b = 0; b < 4; b++) {
+        const ang = (b * Math.PI) / 2 + Math.PI / 4;
+        ctx.beginPath();
+        ctx.arc(Math.cos(ang) * 43, Math.sin(ang) * 43, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
+    // 7. Depth: ambient occlusion inward from arena border, corner vignette, diagonal sheen
+    this.paintFloorDepth(ctx);
+
+    // Outer metallic arena frame border
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 18;
     ctx.strokeRect(9, 9, ARENA_WIDTH - 18, ARENA_HEIGHT - 18);
+
+    // Beveled inner rim shadow on border frame
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.48)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(18, 18, ARENA_WIDTH - 36, ARENA_HEIGHT - 36);
 
     ctx.strokeStyle = rimColor;
     ctx.lineWidth = 2.5;
     ctx.strokeRect(20, 20, ARENA_WIDTH - 40, ARENA_HEIGHT - 40);
 
+    // Perimeter recessed frame lights / ticks
     ctx.fillStyle = `${rimColor}55`;
     for (let x = 30; x < ARENA_WIDTH - 40; x += 60) {
       ctx.fillRect(x, 4, 24, 6);
       ctx.fillRect(x, ARENA_HEIGHT - 10, 24, 6);
     }
+    ctx.fillStyle = `${rimColor}38`;
+    for (let y = 50; y < ARENA_HEIGHT - 50; y += 60) {
+      ctx.fillRect(4, y, 6, 24);
+      ctx.fillRect(ARENA_WIDTH - 10, y, 6, 24);
+    }
   }
+
+  private paintNeonSurfaceDetails(ctx: CanvasRenderingContext2D, rand: () => number): void {
+    const tile = 70;
+
+    // Fine brushed steel horizontal micro-streaks
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 650; i++) {
+      const x = rand() * ARENA_WIDTH;
+      const y = rand() * ARENA_HEIGHT;
+      const len = 18 + rand() * 85;
+      const bright = rand() > 0.45;
+      ctx.strokeStyle = bright
+        ? `rgba(148, 197, 235, ${(0.012 + rand() * 0.022).toFixed(3)})`
+        : `rgba(0, 0, 0, ${(0.03 + rand() * 0.04).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+      ctx.stroke();
+    }
+
+    // Thin glowing cyan seams between selected sci-fi steel plates
+    const hSeams = [
+      { gx1: 1, gx2: 6, gy: 3 },
+      { gx1: 14, gx2: 19, gy: 3 },
+      { gx1: 1, gx2: 6, gy: 11 },
+      { gx1: 14, gx2: 19, gy: 11 },
+      { gx1: 7, gx2: 13, gy: 2 },
+      { gx1: 7, gx2: 13, gy: 12 },
+      { gx1: 5, gx2: 15, gy: 7 },
+    ];
+    for (const s of hSeams) {
+      const y = s.gy * tile;
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.08)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(s.gx1 * tile, y);
+      ctx.lineTo(s.gx2 * tile, y);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+    const vSeams = [
+      { gx: 4, gy1: 3, gy2: 11 },
+      { gx: 16, gy1: 3, gy2: 11 },
+      { gx: 10, gy1: 1, gy2: 4 },
+      { gx: 10, gy1: 10, gy2: 13 },
+    ];
+    for (const s of vSeams) {
+      const x = s.gx * tile;
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.075)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(x, s.gy1 * tile);
+      ctx.lineTo(x, s.gy2 * tile);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(103, 232, 249, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Wet reflective patches with soft vertical neon light streaks
+    const puddles = [
+      { x: 470, y: 245, rx: 68, ry: 34, color: '56, 189, 248' },
+      { x: ARENA_WIDTH - 490, y: 265, rx: 62, ry: 30, color: '34, 211, 238' },
+      { x: 515, y: ARENA_HEIGHT - 245, rx: 74, ry: 32, color: '56, 189, 248' },
+      { x: ARENA_WIDTH - 455, y: ARENA_HEIGHT - 270, rx: 56, ry: 28, color: '16, 185, 129' },
+      { x: 245, y: 615, rx: 54, ry: 34, color: '56, 189, 248' },
+      { x: ARENA_WIDTH - 245, y: 390, rx: 50, ry: 30, color: '245, 158, 11' },
+    ];
+    for (const p of puddles) {
+      ctx.save();
+      ctx.beginPath();
+      for (let a = 0; a < 14; a++) {
+        const ang = (a / 14) * Math.PI * 2;
+        const wob = 0.8 + rand() * 0.36;
+        const px = p.x + Math.cos(ang) * p.rx * wob;
+        const py = p.y + Math.sin(ang) * p.ry * wob;
+        if (a === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      // Dark wet sheen darkening underlying steel
+      ctx.fillStyle = 'rgba(2, 8, 20, 0.34)';
+      ctx.fill();
+      ctx.clip();
+
+      // Soft vertical light reflections inside puddle
+      for (let s = 0; s < 5; s++) {
+        const sx = p.x + (rand() - 0.5) * p.rx * 1.4;
+        const sw = 3 + rand() * 9;
+        const streak = ctx.createLinearGradient(sx, p.y - p.ry, sx, p.y + p.ry);
+        streak.addColorStop(0, `rgba(${p.color}, 0)`);
+        streak.addColorStop(0.5, `rgba(${p.color}, ${(0.07 + rand() * 0.08).toFixed(3)})`);
+        streak.addColorStop(1, `rgba(${p.color}, 0)`);
+        ctx.fillStyle = streak;
+        ctx.fillRect(sx - sw / 2, p.y - p.ry, sw, p.ry * 2);
+      }
+
+      // Subtle pale rim highlight
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.08)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private paintLavaSurfaceDetails(ctx: CanvasRenderingContext2D, rand: () => number): void {
+    // Charred dark patches & scorched ash dust
+    for (let i = 0; i < 22; i++) {
+      const x = 60 + rand() * (ARENA_WIDTH - 120);
+      const y = 60 + rand() * (ARENA_HEIGHT - 120);
+      const r = 45 + rand() * 110;
+      const charred = rand() > 0.38;
+      const g = ctx.createRadialGradient(x, y, 4, x, y, r);
+      if (charred) {
+        g.addColorStop(0, `rgba(8, 4, 4, ${(0.22 + rand() * 0.16).toFixed(3)})`);
+        g.addColorStop(0.65, 'rgba(12, 6, 6, 0.08)');
+        g.addColorStop(1, 'rgba(12, 6, 6, 0)');
+      } else {
+        // Ash dust drift
+        g.addColorStop(0, `rgba(115, 98, 90, ${(0.07 + rand() * 0.06).toFixed(3)})`);
+        g.addColorStop(0.65, 'rgba(90, 74, 68, 0.03)');
+        g.addColorStop(1, 'rgba(90, 74, 68, 0)');
+      }
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Irregular jagged volcanic crack network with dim heat bloom & inner magma glow
+    const crackOrigins: Array<{ x: number; y: number; angle: number; steps: number; branch: boolean }> = [
+      { x: 60, y: 370, angle: 0.14, steps: 14, branch: true },
+      { x: ARENA_WIDTH - 60, y: 350, angle: Math.PI - 0.12, steps: 13, branch: true },
+      { x: 560, y: 55, angle: Math.PI * 0.44, steps: 11, branch: true },
+      { x: 830, y: ARENA_HEIGHT - 55, angle: -Math.PI * 0.56, steps: 11, branch: true },
+      { x: 110, y: 740, angle: -0.35, steps: 10, branch: true },
+      { x: ARENA_WIDTH - 120, y: 720, angle: Math.PI + 0.3, steps: 10, branch: true },
+      { x: 430, y: 120, angle: 1.05, steps: 8, branch: false },
+      { x: ARENA_WIDTH - 420, y: ARENA_HEIGHT - 130, angle: -2.15, steps: 8, branch: false },
+    ];
+
+    const emberPts: Array<[number, number]> = [];
+    const drawCrackPath = (pts: Array<[number, number]>, widthScale: number): void => {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], pts[i][1]);
+      }
+      // Soft wide heat bloom
+      ctx.strokeStyle = 'rgba(234, 88, 12, 0.065)';
+      ctx.lineWidth = 18 * widthScale;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+
+      // Mid warm glow
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.13)';
+      ctx.lineWidth = 7 * widthScale;
+      ctx.stroke();
+
+      // Dark fissure groove
+      ctx.strokeStyle = 'rgba(18, 6, 4, 0.85)';
+      ctx.lineWidth = 3.2 * widthScale;
+      ctx.stroke();
+
+      // Dim glowing orange core inside fissure
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.36)';
+      ctx.lineWidth = 1.15 * widthScale;
+      ctx.stroke();
+    };
+
+    for (const c of crackOrigins) {
+      const pts: Array<[number, number]> = [[c.x, c.y]];
+      let px = c.x;
+      let py = c.y;
+      let ang = c.angle;
+      for (let s = 0; s < c.steps; s++) {
+        ang += (rand() - 0.5) * 0.65;
+        const len = 24 + rand() * 32;
+        px += Math.cos(ang) * len;
+        py += Math.sin(ang) * len;
+        pts.push([px, py]);
+        if (rand() < 0.65) emberPts.push([px, py]);
+
+        if (c.branch && s > 2 && s < c.steps - 2 && rand() < 0.42) {
+          const bPts: Array<[number, number]> = [[px, py]];
+          let bx = px;
+          let by = py;
+          let bang = ang + (rand() > 0.5 ? 1 : -1) * (0.45 + rand() * 0.55);
+          const bSteps = 3 + Math.floor(rand() * 4);
+          for (let bs = 0; bs < bSteps; bs++) {
+            bang += (rand() - 0.5) * 0.5;
+            const blen = 18 + rand() * 24;
+            bx += Math.cos(bang) * blen;
+            by += Math.sin(bang) * blen;
+            bPts.push([bx, by]);
+            if (rand() < 0.5) emberPts.push([bx, by]);
+          }
+          drawCrackPath(bPts, 0.65);
+        }
+      }
+      drawCrackPath(pts, 1);
+    }
+
+    // Small glowing ember specks resting near fissures & ash flakes
+    for (const [ex, ey] of emberPts) {
+      const count = 2 + Math.floor(rand() * 4);
+      for (let i = 0; i < count; i++) {
+        const ox = ex + (rand() - 0.5) * 58;
+        const oy = ey + (rand() - 0.5) * 58;
+        const sz = rand() > 0.7 ? 2 : 1.3;
+        ctx.fillStyle =
+          rand() > 0.4
+            ? `rgba(251, 146, 60, ${(0.18 + rand() * 0.25).toFixed(3)})`
+            : `rgba(253, 186, 116, ${(0.14 + rand() * 0.2).toFixed(3)})`;
+        ctx.fillRect(ox, oy, sz, sz);
+      }
+    }
+  }
+
+  private paintSpaceSurfaceDetails(ctx: CanvasRenderingContext2D, rand: () => number): void {
+    // Faint brushed metal cold blue streaks
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * ARENA_WIDTH;
+      const y = rand() * ARENA_HEIGHT;
+      const len = 24 + rand() * 90;
+      ctx.strokeStyle = `rgba(147, 197, 253, ${(0.012 + rand() * 0.024).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+      ctx.stroke();
+    }
+
+    // Subtle hexagonal/panel holo-line inlays around central orbital zone
+    ctx.save();
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.065)';
+    ctx.lineWidth = 1;
+    const hexR = 34;
+    const hexH = Math.sqrt(3) * hexR;
+    const cx = ARENA_WIDTH / 2;
+    const cy = ARENA_HEIGHT / 2;
+    for (let gx = 100; gx < ARENA_WIDTH - 100; gx += hexR * 1.5) {
+      const colIdx = Math.round(gx / (hexR * 1.5));
+      for (let gy = 80; gy < ARENA_HEIGHT - 80; gy += hexH) {
+        const py = gy + (colIdx % 2 === 0 ? 0 : hexH / 2);
+        const dist = Math.hypot(gx - cx, py - cy);
+        // Only draw hex mesh in subtle orbital bands so deck stays crisp
+        if (dist > 340 && dist < 560 && rand() > 0.35) {
+          ctx.beginPath();
+          for (let k = 0; k < 6; k++) {
+            const ang = (k * Math.PI) / 3;
+            const hx = gx + Math.cos(ang) * (hexR - 2);
+            const hy = py + Math.sin(ang) * (hexR - 2);
+            if (k === 0) ctx.moveTo(hx, hy);
+            else ctx.lineTo(hx, hy);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+
+    // Recessed glass inspection windows showing deep space star-dust inlays
+    const windows = [
+      { x: 455, y: 120, w: 120, h: 48 },
+      { x: ARENA_WIDTH - 575, y: 120, w: 120, h: 48 },
+      { x: 455, y: ARENA_HEIGHT - 168, w: 120, h: 48 },
+      { x: ARENA_WIDTH - 575, y: ARENA_HEIGHT - 168, w: 120, h: 48 },
+    ];
+    for (const win of windows) {
+      ctx.save();
+      // Metallic frame lip
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.8)';
+      drawRoundedRectPath(ctx, win.x - 4, win.y - 4, win.w + 8, win.h + 8, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Deep space void interior
+      drawRoundedRectPath(ctx, win.x, win.y, win.w, win.h, 3);
+      const voidGrad = ctx.createLinearGradient(win.x, win.y, win.x + win.w, win.y + win.h);
+      voidGrad.addColorStop(0, '#040614');
+      voidGrad.addColorStop(0.5, '#090e26');
+      voidGrad.addColorStop(1, '#030510');
+      ctx.fillStyle = voidGrad;
+      ctx.fill();
+      ctx.clip();
+
+      // Subtle purple nebula mist
+      const neb = ctx.createRadialGradient(
+        win.x + win.w * (0.3 + rand() * 0.4),
+        win.y + win.h * 0.5,
+        2,
+        win.x + win.w * 0.5,
+        win.y + win.h * 0.5,
+        win.w * 0.6
+      );
+      neb.addColorStop(0, 'rgba(139, 92, 246, 0.16)');
+      neb.addColorStop(1, 'rgba(139, 92, 246, 0)');
+      ctx.fillStyle = neb;
+      ctx.fillRect(win.x, win.y, win.w, win.h);
+
+      // Tiny stars
+      for (let s = 0; s < 16; s++) {
+        const sx = win.x + 4 + rand() * (win.w - 8);
+        const sy = win.y + 4 + rand() * (win.h - 8);
+        ctx.fillStyle =
+          rand() > 0.4 ? 'rgba(226, 232, 240, 0.65)' : 'rgba(196, 181, 253, 0.55)';
+        ctx.fillRect(sx, sy, rand() > 0.85 ? 2 : 1, rand() > 0.85 ? 2 : 1);
+      }
+
+      // Crossbar mullion
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(win.x + win.w / 2, win.y);
+      ctx.lineTo(win.x + win.w / 2, win.y + win.h);
+      ctx.stroke();
+
+      // Faint diagonal glass specular reflection
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.065)';
+      ctx.beginPath();
+      ctx.moveTo(win.x + 8, win.y);
+      ctx.lineTo(win.x + 28, win.y);
+      ctx.lineTo(win.x + 6, win.y + win.h);
+      ctx.lineTo(win.x - 14, win.y + win.h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Perimeter star-dust rim dots
+    for (let i = 0; i < 150; i++) {
+      const sx = rand() * ARENA_WIDTH;
+      const sy = rand() * ARENA_HEIGHT;
+      if (sx > 120 && sx < ARENA_WIDTH - 120 && sy > 120 && sy < ARENA_HEIGHT - 120) continue;
+      ctx.fillStyle = rand() < 0.5 ? 'rgba(226, 232, 240, 0.34)' : 'rgba(167, 139, 250, 0.34)';
+      ctx.fillRect(sx, sy, 1.8, 1.8);
+    }
+  }
+
+  private paintFloorWear(ctx: CanvasRenderingContext2D, rand: () => number, mapId: MapId): void {
+    const cx = ARENA_WIDTH / 2;
+    const cy = ARENA_HEIGHT / 2;
+
+    // Subtle worn walking paths radiating from spawn points toward the center
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < Math.min(4, SPAWN_POINTS.length); i++) {
+      const sp = SPAWN_POINTS[i];
+      const mx = (sp.x + cx) / 2 + (rand() - 0.5) * 90;
+      const my = (sp.y + cy) / 2 + (rand() - 0.5) * 70;
+      ctx.strokeStyle =
+        mapId === 'lava' ? 'rgba(160, 128, 110, 0.032)' : 'rgba(203, 213, 225, 0.028)';
+      ctx.lineWidth = 48;
+      ctx.beginPath();
+      ctx.moveTo(sp.x, sp.y);
+      ctx.quadraticCurveTo(mx, my, cx, cy);
+      ctx.stroke();
+
+      ctx.strokeStyle =
+        mapId === 'lava' ? 'rgba(180, 145, 125, 0.022)' : 'rgba(226, 232, 240, 0.02)';
+      ctx.lineWidth = 22;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Oil / dirt / soot stains (soft radial blobs)
+    for (let i = 0; i < 20; i++) {
+      const x = 50 + rand() * (ARENA_WIDTH - 100);
+      const y = 50 + rand() * (ARENA_HEIGHT - 100);
+      const r = 22 + rand() * 54;
+      const stain = ctx.createRadialGradient(x, y, 2, x, y, r);
+      const alpha = 0.09 + rand() * 0.14;
+      stain.addColorStop(0, `rgba(4, 6, 10, ${alpha.toFixed(3)})`);
+      stain.addColorStop(0.55, `rgba(10, 10, 12, ${(alpha * 0.45).toFixed(3)})`);
+      stain.addColorStop(1, 'rgba(10, 10, 12, 0)');
+      ctx.fillStyle = stain;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Scuff marks (short curved worn rubber/boot smears)
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 95; i++) {
+      const x = 40 + rand() * (ARENA_WIDTH - 80);
+      const y = 40 + rand() * (ARENA_HEIGHT - 80);
+      const ang = rand() * Math.PI * 2;
+      const len = 8 + rand() * 18;
+      ctx.strokeStyle = `rgba(0, 0, 0, ${(0.08 + rand() * 0.1).toFixed(3)})`;
+      ctx.lineWidth = 1.6 + rand() * 2.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+
+    // Faint metallic scratches
+    for (let i = 0; i < 160; i++) {
+      const x = 35 + rand() * (ARENA_WIDTH - 70);
+      const y = 35 + rand() * (ARENA_HEIGHT - 70);
+      const ang = rand() * Math.PI * 2;
+      const len = 6 + rand() * 28;
+      ctx.strokeStyle =
+        rand() > 0.35
+          ? `rgba(226, 232, 240, ${(0.025 + rand() * 0.045).toFixed(3)})`
+          : `rgba(0, 0, 0, ${(0.12 + rand() * 0.12).toFixed(3)})`;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+  }
+
+  private paintFloorDetails(ctx: CanvasRenderingContext2D, rand: () => number, mapId: MapId): void {
+    const tile = 70;
+
+    // Subtle yellow/black hazard-stripe strips near arena edges (low alpha)
+    const hazardStrips = [
+      { x: 320, y: 26, w: 120, h: 12 },
+      { x: ARENA_WIDTH - 440, y: 26, w: 120, h: 12 },
+      { x: 320, y: ARENA_HEIGHT - 38, w: 120, h: 12 },
+      { x: ARENA_WIDTH - 440, y: ARENA_HEIGHT - 38, w: 120, h: 12 },
+      { x: 26, y: 290, w: 12, h: 100 },
+      { x: ARENA_WIDTH - 38, y: 290, w: 12, h: 100 },
+      { x: 26, y: ARENA_HEIGHT - 390, w: 12, h: 100 },
+      { x: ARENA_WIDTH - 38, y: ARENA_HEIGHT - 390, w: 12, h: 100 },
+    ];
+    for (const hs of hazardStrips) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(hs.x, hs.y, hs.w, hs.h);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      ctx.fillRect(hs.x, hs.y, hs.w, hs.h);
+      ctx.fillStyle =
+        mapId === 'lava' ? 'rgba(245, 158, 11, 0.16)' : 'rgba(250, 204, 21, 0.14)';
+      const span = Math.max(hs.w, hs.h) + 24;
+      for (let d = -20; d < span; d += 14) {
+        ctx.beginPath();
+        ctx.moveTo(hs.x + d, hs.y - 2);
+        ctx.lineTo(hs.x + d + 6, hs.y - 2);
+        ctx.lineTo(hs.x + d - 8, hs.y + hs.h + 2);
+        ctx.lineTo(hs.x + d - 14, hs.y + hs.h + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(hs.x, hs.y, hs.w, hs.h);
+    }
+
+    // Thin cables / pipes tucked neatly along selected tile seams
+    const pipes = [
+      { x1: 2 * tile, y1: 5 * tile, x2: 5 * tile, y2: 5 * tile },
+      { x1: 15 * tile, y1: 9 * tile, x2: 18 * tile, y2: 9 * tile },
+      { x1: 8 * tile, y1: 1 * tile, x2: 8 * tile, y2: 4 * tile },
+      { x1: 12 * tile, y1: 10 * tile, x2: 12 * tile, y2: 13 * tile },
+    ];
+    for (const p of pipes) {
+      const horiz = p.y1 === p.y2;
+      // Outer channel shadow
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(p.x1, p.y1);
+      ctx.lineTo(p.x2, p.y2);
+      ctx.stroke();
+      // Metallic pipe body
+      ctx.strokeStyle =
+        mapId === 'lava' ? 'rgba(92, 68, 60, 0.6)' : 'rgba(71, 85, 105, 0.55)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      // Tiny highlight along pipe
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.12)';
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(p.x1 + (horiz ? 0 : -0.7), p.y1 + (horiz ? -0.7 : 0));
+      ctx.lineTo(p.x2 + (horiz ? 0 : -0.7), p.y2 + (horiz ? -0.7 : 0));
+      ctx.stroke();
+
+      // Clamps every 35px
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.65)';
+      const len = horiz ? Math.abs(p.x2 - p.x1) : Math.abs(p.y2 - p.y1);
+      for (let d = 18; d < len; d += 35) {
+        if (horiz) ctx.fillRect(p.x1 + d - 2, p.y1 - 3, 4, 6);
+        else ctx.fillRect(p.x1 - 3, p.y1 + d - 2, 6, 4);
+      }
+    }
+
+    // Recessed floor vent grates
+    const vents = [
+      { x: 160, y: 390, w: 52, h: 32 },
+      { x: ARENA_WIDTH - 212, y: 580, w: 52, h: 32 },
+      { x: 840, y: 205, w: 48, h: 30 },
+      { x: 510, y: ARENA_HEIGHT - 235, w: 48, h: 30 },
+      { x: 1050, y: 370, w: 40, h: 48 },
+      { x: 310, y: 615, w: 40, h: 48 },
+    ];
+    for (const v of vents) {
+      ctx.fillStyle = 'rgba(2, 6, 12, 0.56)';
+      ctx.fillRect(v.x, v.y, v.w, v.h);
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(v.x, v.y, v.w, v.h);
+
+      // Slotted louvers
+      ctx.fillStyle = 'rgba(51, 65, 85, 0.42)';
+      if (v.w >= v.h) {
+        for (let sy = v.y + 4; sy < v.y + v.h - 3; sy += 5) {
+          ctx.fillRect(v.x + 4, sy, v.w - 8, 2.2);
+        }
+      } else {
+        for (let sx = v.x + 4; sx < v.x + v.w - 3; sx += 5) {
+          ctx.fillRect(sx, v.y + 4, 2.2, v.h - 8);
+        }
+      }
+    }
+
+    // Circular floor drains with subtle dark grime ring
+    const drains = [
+      { x: 495 + (rand() - 0.5) * 10, y: 500 },
+      { x: ARENA_WIDTH - 495 + (rand() - 0.5) * 10, y: 500 },
+      { x: 700, y: 245 },
+      { x: 700, y: ARENA_HEIGHT - 245 },
+    ];
+    for (const dr of drains) {
+      const grime = ctx.createRadialGradient(dr.x, dr.y, 4, dr.x, dr.y, 26);
+      grime.addColorStop(0, 'rgba(0, 0, 0, 0.36)');
+      grime.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = grime;
+      ctx.beginPath();
+      ctx.arc(dr.x, dr.y, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(2, 6, 12, 0.72)';
+      ctx.beginPath();
+      ctx.arc(dr.x, dr.y, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.48)';
+      ctx.lineWidth = 1.2;
+      for (let g = -6; g <= 6; g += 4) {
+        ctx.beginPath();
+        ctx.moveTo(dr.x - 8, dr.y + g);
+        ctx.lineTo(dr.x + 8, dr.y + g);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private paintFloorDepth(ctx: CanvasRenderingContext2D): void {
+    // Ambient occlusion shadow where floor meets outer border (all 4 edges)
+    const aoDepth = 58;
+    const topAO = ctx.createLinearGradient(0, 18, 0, 18 + aoDepth);
+    topAO.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+    topAO.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = topAO;
+    ctx.fillRect(18, 18, ARENA_WIDTH - 36, aoDepth);
+
+    const botAO = ctx.createLinearGradient(0, ARENA_HEIGHT - 18, 0, ARENA_HEIGHT - 18 - aoDepth);
+    botAO.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+    botAO.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = botAO;
+    ctx.fillRect(18, ARENA_HEIGHT - 18 - aoDepth, ARENA_WIDTH - 36, aoDepth);
+
+    const leftAO = ctx.createLinearGradient(18, 0, 18 + aoDepth, 0);
+    leftAO.addColorStop(0, 'rgba(0, 0, 0, 0.46)');
+    leftAO.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = leftAO;
+    ctx.fillRect(18, 18, aoDepth, ARENA_HEIGHT - 36);
+
+    const rightAO = ctx.createLinearGradient(ARENA_WIDTH - 18, 0, ARENA_WIDTH - 18 - aoDepth, 0);
+    rightAO.addColorStop(0, 'rgba(0, 0, 0, 0.46)');
+    rightAO.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = rightAO;
+    ctx.fillRect(ARENA_WIDTH - 18 - aoDepth, 18, aoDepth, ARENA_HEIGHT - 36);
+
+    // Soft radial vignette darkening corners
+    const vig = ctx.createRadialGradient(
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      ARENA_HEIGHT * 0.34,
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      ARENA_WIDTH * 0.62
+    );
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(0.7, 'rgba(0, 0, 0, 0.14)');
+    vig.addColorStop(1, 'rgba(0, 0, 0, 0.44)');
+    ctx.fillStyle = vig;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+    // Faint diagonal top-down light sheen across arena
+    const sheen = ctx.createLinearGradient(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    sheen.addColorStop(0, 'rgba(226, 238, 255, 0.055)');
+    sheen.addColorStop(0.35, 'rgba(226, 238, 255, 0.012)');
+    sheen.addColorStop(0.65, 'rgba(0, 0, 0, 0)');
+    sheen.addColorStop(1, 'rgba(0, 0, 0, 0.08)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+  }
+
 
   public render(ctx: CanvasRenderingContext2D, width: number, height: number, state: RenderState): void {
     const q = state.quality;

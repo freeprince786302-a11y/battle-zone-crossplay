@@ -1,5 +1,5 @@
 import { PeerDataConnection, PeerInstance } from '../types/peerjs';
-import { PEER_PREFIX, generateRoomCode } from './constants';
+import { ICE_SERVERS, PEER_PREFIX, generateRoomCode } from './constants';
 import { DeviceType, HeroId, NetMessage, NetworkRole } from './types';
 
 export interface NetworkCallbacks {
@@ -64,18 +64,36 @@ export class NetworkManager {
       const peer = new window.Peer(targetId, {
         debug: 0,
         config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-          ],
+          iceServers: ICE_SERVERS,
         },
       });
       this.peer = peer;
 
       let settled = false;
+      let openTimedOut = false;
+      let triedReconnect = false;
+
+      const openTimeout = window.setTimeout(() => {
+        if (!settled && !this.destroyed) {
+          settled = true;
+          openTimedOut = true;
+          this.callbacks.onStatus(
+            'error',
+            'Could not reach the multiplayer server. Check your connection.'
+          );
+          try {
+            peer.destroy();
+          } catch {
+            // ignore
+          }
+          if (this.peer === peer) this.peer = null;
+          resolve(false);
+        }
+      }, 10000);
 
       peer.on('open', (id) => {
-        if (this.destroyed) return;
+        window.clearTimeout(openTimeout);
+        if (this.destroyed || openTimedOut) return;
         this.localPeerId = id;
         this.callbacks.onHostReady(code, id);
         if (!settled) {
@@ -84,8 +102,21 @@ export class NetworkManager {
         }
       });
 
+      peer.on('disconnected', () => {
+        if (this.destroyed || openTimedOut || peer.destroyed) return;
+        if (!triedReconnect) {
+          triedReconnect = true;
+          this.callbacks.onStatus('Connection to lobby server lost. Reconnecting...');
+          try {
+            peer.reconnect();
+          } catch {
+            this.callbacks.onStatus('error', 'Lost connection to multiplayer server.');
+          }
+        }
+      });
+
       peer.on('connection', (conn) => {
-        if (this.destroyed) {
+        if (this.destroyed || openTimedOut) {
           conn.close();
           return;
         }
@@ -93,9 +124,14 @@ export class NetworkManager {
       });
 
       peer.on('error', (err) => {
-        if (this.destroyed) return;
+        window.clearTimeout(openTimeout);
+        if (this.destroyed || openTimedOut) return;
         if (err.type === 'unavailable-id' && attempt < 4) {
-          peer.destroy();
+          try {
+            peer.destroy();
+          } catch {
+            // ignore
+          }
           this.tryCreateWithCode(generateRoomCode(), attempt + 1).then(resolve);
           return;
         }
@@ -163,10 +199,7 @@ export class NetworkManager {
       const peer = new window.Peer({
         debug: 0,
         config: {
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-          ],
+          iceServers: ICE_SERVERS,
         },
       });
       this.peer = peer;
@@ -210,9 +243,14 @@ export class NetworkManager {
 
         conn.on('close', () => {
           window.clearTimeout(timeout);
-          if (!this.destroyed) {
-            this.callbacks.onDisconnectedFromHost();
+          if (this.destroyed) return;
+          if (!settled) {
+            settled = true;
+            this.callbacks.onStatus('error', 'Host closed the connection.');
+            resolve(false);
+            return;
           }
+          this.callbacks.onDisconnectedFromHost();
         });
 
         conn.on('error', () => {
@@ -228,15 +266,16 @@ export class NetworkManager {
       peer.on('error', (err) => {
         window.clearTimeout(timeout);
         if (this.destroyed) return;
+        if (settled) {
+          return;
+        }
+        settled = true;
         const friendly =
           err.type === 'peer-unavailable'
             ? `Room ${code} not found. Check the 4-letter code.`
             : `Connection error: ${err.message || err.type || 'Unknown error'}`;
         this.callbacks.onStatus('error', friendly);
-        if (!settled) {
-          settled = true;
-          resolve(false);
-        }
+        resolve(false);
       });
     });
   }
