@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Bomb, Crosshair, RefreshCw, Repeat, Wind } from 'lucide-react';
 import { WEAPONS } from '../game/constants';
 import { WeaponId } from '../game/types';
@@ -26,7 +26,69 @@ interface TouchControlsProps {
 }
 
 const STICK_RADIUS = 42;
-const AIM_DRAG_RADIUS = 48;
+const FIRE_DRAG_RADIUS = 60;
+
+const SAFE_L = 'env(safe-area-inset-left, 0px)';
+const SAFE_R = 'env(safe-area-inset-right, 0px)';
+const SAFE_B = 'env(safe-area-inset-bottom, 0px)';
+
+/** Tracks phone rotation so the layout can switch between portrait and landscape. */
+function useIsLandscape(): boolean {
+  const read = () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight;
+  const [landscape, setLandscape] = useState(read);
+  useEffect(() => {
+    const update = () => setLandscape(read());
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
+  return landscape;
+}
+
+/**
+ * Control layout per orientation.
+ *  Portrait : MOVE upper-left, FIRE lower-left, action buttons compact in the bottom-right corner.
+ *  Landscape: MOVE bottom-left, FIRE bottom-right (right thumb), action buttons just left of FIRE.
+ */
+const getLayout = (landscape: boolean) =>
+  landscape
+    ? {
+        fireSize: 80,
+        move: {
+          left: `calc(28px + ${SAFE_L})`,
+          bottom: `calc(24px + ${SAFE_B})`,
+          width: 190,
+          height: 150,
+        } as React.CSSProperties,
+        fire: {
+          right: `calc(30px + ${SAFE_R})`,
+          bottom: `calc(28px + ${SAFE_B})`,
+        } as React.CSSProperties,
+        cluster: {
+          right: `calc(126px + ${SAFE_R})`,
+          bottom: `calc(28px + ${SAFE_B})`,
+        } as React.CSSProperties,
+      }
+    : {
+        fireSize: 68,
+        move: {
+          left: `calc(30px + ${SAFE_L})`,
+          top: '9%',
+          width: 164,
+          height: 144,
+        } as React.CSSProperties,
+        fire: {
+          left: 'calc(17% - 34px)',
+          top: 'calc(84% - 34px)',
+        } as React.CSSProperties,
+        cluster: {
+          right: `calc(10px + ${SAFE_R})`,
+          bottom: `calc(5% + ${SAFE_B})`,
+        } as React.CSSProperties,
+      };
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   weapon,
@@ -49,16 +111,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onGrenade,
   onSwapWeapon,
 }) => {
+  const landscape = useIsLandscape();
+  const layout = getLayout(landscape);
+
   const moveZoneRef = useRef<HTMLDivElement | null>(null);
   const moveOriginRef = useRef<{ x: number; y: number } | null>(null);
   const movePointerId = useRef<number | null>(null);
 
-  const aimPadRef = useRef<HTMLDivElement | null>(null);
-  const aimOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const aimPointerId = useRef<number | null>(null);
-
   const firePointerId = useRef<number | null>(null);
   const fireStartRef = useRef<number>(0);
+  const fireCenterRef = useRef<{ x: number; y: number } | null>(null);
+  const fireAimingRef = useRef(false);
 
   const [moveStick, setMoveStick] = useState<{
     active: boolean;
@@ -68,17 +131,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     knobY: number;
   }>({ active: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0 });
 
-  const [aimDrag, setAimDrag] = useState<{
-    active: boolean;
-    baseX: number;
-    baseY: number;
-    knobX: number;
-    knobY: number;
-    angleDeg: number;
-    dist: number;
-  }>({ active: false, baseX: 0, baseY: 0, knobX: 0, knobY: 0, angleDeg: 0, dist: 0 });
-
   const [fireActive, setFireActive] = useState(false);
+  const [fireKnob, setFireKnob] = useState({ x: 0, y: 0 });
 
   const wSpec = WEAPONS[weapon];
   const dashReady = dashCooldown <= 0.05;
@@ -104,7 +158,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     return { dx, dy, nx: dx / radius, ny: dy / radius, dist: Math.min(rawDist, radius), rawDist };
   };
 
-  // --- Shifted Inward/Upward Movement Joystick (off bottom bezel) ---
+  // --- Movement joystick (floating: appears where the thumb lands inside the zone) ---
   const onMoveStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (movePointerId.current !== null || !moveZoneRef.current) return;
@@ -140,61 +194,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     onMove(0, 0);
   };
 
-  // --- PUBG-Style Dedicated Right-Side ROTATE / AIM Drag Pad ---
-  const onAimPadStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    if (aimPointerId.current !== null || !aimPadRef.current) return;
-    aimPointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = aimPadRef.current.getBoundingClientRect();
-    const localX = e.clientX - rect.left;
-    const localY = e.clientY - rect.top;
-    aimOriginRef.current = { x: e.clientX, y: e.clientY };
-    setAimDrag({
-      active: true,
-      baseX: localX,
-      baseY: localY,
-      knobX: 0,
-      knobY: 0,
-      angleDeg: 0,
-      dist: 0,
-    });
-    onAimVector(true, 0, 0);
-  };
-
-  const onAimPadMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (aimPointerId.current !== e.pointerId || !aimOriginRef.current) return;
-    const { dx, dy, nx, ny, dist, rawDist } = clampVector(
-      aimOriginRef.current.x,
-      aimOriginRef.current.y,
-      e.clientX,
-      e.clientY,
-      AIM_DRAG_RADIUS
-    );
-    const angleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
-    setAimDrag((prev) => ({ ...prev, knobX: dx, knobY: dy, angleDeg, dist }));
-    if (rawDist > 6) {
-      onAimVector(true, nx, ny);
-    }
-  };
-
-  const onAimPadEnd = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (aimPointerId.current !== e.pointerId) return;
-    aimPointerId.current = null;
-    aimOriginRef.current = null;
-    setAimDrag({
-      active: false,
-      baseX: 0,
-      baseY: 0,
-      knobX: 0,
-      knobY: 0,
-      angleDeg: 0,
-      dist: 0,
-    });
-    onAimVector(false, 0, 0);
-  };
-
-  // --- Dedicated Upper/Mid-Left FIRE Trigger (press & hold auto-fire, quick tap shot) ---
+  // --- FIRE: press & hold = auto-fire, quick tap = single shot, drag = aim + shoot that way ---
   const onFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
@@ -202,49 +202,81 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     firePointerId.current = e.pointerId;
     fireStartRef.current = performance.now();
     e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    fireCenterRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    fireAimingRef.current = false;
     setFireActive(true);
     onFireChange(true);
+  };
+
+  const onFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (firePointerId.current !== e.pointerId || !fireCenterRef.current) return;
+    const { dx, dy, nx, ny, rawDist } = clampVector(
+      fireCenterRef.current.x,
+      fireCenterRef.current.y,
+      e.clientX,
+      e.clientY,
+      FIRE_DRAG_RADIUS
+    );
+    if (rawDist > 12) {
+      fireAimingRef.current = true;
+      setFireKnob({ x: dx * 0.55, y: dy * 0.55 });
+      onAimVector(true, nx, ny);
+    }
   };
 
   const onFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (firePointerId.current !== e.pointerId) return;
     firePointerId.current = null;
     const heldMs = performance.now() - fireStartRef.current;
+    const wasAiming = fireAimingRef.current;
+    fireAimingRef.current = false;
+    fireCenterRef.current = null;
+    setFireKnob({ x: 0, y: 0 });
     setFireActive(false);
     onFireChange(false);
-    if (heldMs < 150) {
-      onTapShot();
-    }
+    if (wasAiming) onAimVector(false, 0, 0);
+    if (heldMs < 150 && !wasAiming) onTapShot();
   };
 
   const circ = 2 * Math.PI * 24;
+  const tap =
+    (fn: () => void) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      fn();
+    };
 
   return (
     <div className="touch-none-strict pointer-events-none fixed inset-0 z-20 select-none overflow-hidden">
-      {/* Upper/Mid-Left Dedicated FIRE Button (PUBG Mobile left-thumb trigger) */}
+      {/* FIRE button */}
       <button
         type="button"
         data-ui-control="true"
         onPointerDown={onFireDown}
+        onPointerMove={onFireMove}
         onPointerUp={onFireUp}
         onPointerCancel={onFireUp}
         aria-label="Fire weapon"
-        className="touch-none-strict pointer-events-auto fixed bottom-[188px] left-5 flex h-16 w-16 flex-col items-center justify-center rounded-full backdrop-blur-md transition-transform active:scale-92 sm:left-7 lg:bottom-[238px] lg:left-9 lg:h-[74px] lg:w-[74px] landscape:bottom-[180px] landscape:left-6 portrait:bottom-[31%]"
+        className="touch-none-strict pointer-events-auto fixed flex flex-col items-center justify-center rounded-full backdrop-blur-md transition-transform active:scale-92"
         style={{
-          marginLeft: 'env(safe-area-inset-left)',
+          ...layout.fire,
+          width: layout.fireSize,
+          height: layout.fireSize,
+          transform: `translate3d(${fireKnob.x}px, ${fireKnob.y}px, 0)`,
           backgroundColor: fireActive ? wSpec.color : `${wSpec.color}2e`,
           boxShadow: fireActive
             ? `0 0 0 2.5px #ffffff, 0 0 28px ${wSpec.glow}`
             : `0 0 0 2px ${wSpec.color}cc, 0 8px 24px -8px ${wSpec.glow}`,
         }}
       >
-        <Crosshair className="h-5 w-5 text-white drop-shadow lg:h-6 lg:w-6" />
+        <Crosshair className="h-5 w-5 text-white drop-shadow" />
         <span className="font-display mt-0.5 text-[11px] font-extrabold leading-none tracking-wider text-white drop-shadow">
           FIRE
         </span>
       </button>
 
-      {/* Left Movement Joystick Zone — Shifted Inward & Upward away from the bottom bezel */}
+      {/* MOVE joystick zone */}
       <div
         ref={moveZoneRef}
         data-ui-control="true"
@@ -252,11 +284,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         onPointerMove={onMoveMove}
         onPointerUp={onMoveEnd}
         onPointerCancel={onMoveEnd}
-        className="touch-none-strict pointer-events-auto fixed bottom-[44px] left-[22px] h-[126px] w-[176px] sm:left-[32px] lg:bottom-[64px] lg:left-[42px] lg:h-[156px] lg:w-[210px] portrait:bottom-[11%] portrait:h-[144px] portrait:w-[164px]"
-        style={{
-          marginLeft: 'env(safe-area-inset-left)',
-          marginBottom: 'env(safe-area-inset-bottom)',
-        }}
+        className="touch-none-strict pointer-events-auto fixed z-10"
+        style={layout.move}
       >
         {moveStick.active ? (
           <div
@@ -266,15 +295,13 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <div className="pointer-events-none absolute inset-3 rounded-full border border-white/12" />
             <div
               className="pointer-events-none h-11 w-11 rounded-full bg-cyan-400/88 shadow-[0_0_20px_rgba(34,211,238,0.65)] ring-2 ring-white/85"
-              style={{
-                transform: `translate3d(${moveStick.knobX}px, ${moveStick.knobY}px, 0)`,
-              }}
+              style={{ transform: `translate3d(${moveStick.knobX}px, ${moveStick.knobY}px, 0)` }}
             />
           </div>
         ) : (
-          <div className="pointer-events-none absolute left-3 top-1/2 flex h-[104px] w-[104px] -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/32 ring-2 ring-cyan-400/32 backdrop-blur-[2px] lg:h-[118px] lg:w-[118px]">
+          <div className="pointer-events-none absolute left-3 top-1/2 flex h-[104px] w-[104px] -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/32 ring-2 ring-cyan-400/32 backdrop-blur-[2px]">
             <div className="pointer-events-none absolute inset-3 rounded-full border border-white/10" />
-            <div className="pointer-events-none flex h-11 w-11 items-center justify-center rounded-full bg-slate-200/20 ring-2 ring-cyan-300/60 lg:h-12 lg:w-12">
+            <div className="pointer-events-none flex h-11 w-11 items-center justify-center rounded-full bg-slate-200/20 ring-2 ring-cyan-300/60">
               <span className="font-mono-num text-[8px] font-bold tracking-wider text-cyan-200/85">
                 MOVE
               </span>
@@ -283,94 +310,18 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         )}
       </div>
 
-      {/* Right-Middle PUBG-Style Dedicated ROTATE / AIM Drag Pad */}
+      {/* Compact action cluster: weapon swap, grenade, reload, dash */}
       <div
-        ref={aimPadRef}
-        data-ui-control="true"
-        onPointerDown={onAimPadStart}
-        onPointerMove={onAimPadMove}
-        onPointerUp={onAimPadEnd}
-        onPointerCancel={onAimPadEnd}
-        className={`touch-none-strict pointer-events-auto fixed bottom-[48px] right-[118px] top-[102px] w-[32vw] max-w-[340px] rounded-2xl transition-colors sm:right-[126px] lg:bottom-[72px] lg:right-[142px] lg:top-[110px] portrait:bottom-[12%] portrait:right-[114px] portrait:top-[38%] portrait:w-[40vw] ${
-          aimDrag.active
-            ? 'bg-cyan-400/[0.06] ring-1 ring-cyan-400/40'
-            : 'bg-slate-950/[0.12] ring-1 ring-white/[0.12]'
-        }`}
-        style={{
-          marginRight: 'env(safe-area-inset-right)',
-        }}
+        className="touch-none-strict pointer-events-auto fixed grid grid-cols-2 items-center justify-items-center gap-1.5"
+        style={layout.cluster}
       >
-        {aimDrag.active ? (
-          <div
-            className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
-            style={{ left: aimDrag.baseX, top: aimDrag.baseY }}
-          >
-            {/* Outer floating anchor ring */}
-            <div
-              className="flex h-[108px] w-[108px] items-center justify-center rounded-full bg-slate-950/32 backdrop-blur-[1px]"
-              style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}88` }}
-            >
-              {/* Direction vector line */}
-              {aimDrag.dist > 6 && (
-                <div
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-[2px] origin-left rounded-full"
-                  style={{
-                    width: `${aimDrag.dist}px`,
-                    backgroundColor: wSpec.color,
-                    transform: `translateY(-50%) rotate(${aimDrag.angleDeg}deg)`,
-                  }}
-                />
-              )}
-              {/* Floating aim knob */}
-              <div
-                className="pointer-events-none flex h-9 w-9 items-center justify-center rounded-full ring-2 ring-white/90"
-                style={{
-                  transform: `translate3d(${aimDrag.knobX}px, ${aimDrag.knobY}px, 0)`,
-                  backgroundColor: `${wSpec.color}bb`,
-                  boxShadow: `0 0 20px ${wSpec.glow}`,
-                }}
-              >
-                <Crosshair className="h-4 w-4 text-white" />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1 text-center opacity-70">
-            <div
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-950/45"
-              style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}66` }}
-            >
-              <Crosshair className="h-5 w-5" style={{ color: wSpec.color }} />
-            </div>
-            <span className="font-mono-num text-[9px] font-bold tracking-[0.16em] text-slate-200/85">
-              ROTATE / AIM
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Grouped Right-Edge Action Cluster (compact 2-col grid, elevated neatly beside ROTATE/AIM pad, off bottom bezel & clear of top HUD) */}
-      <div
-        className="touch-none-strict pointer-events-auto fixed bottom-[52px] right-3 grid grid-cols-2 items-center gap-1.5 sm:right-4 lg:bottom-[74px] lg:right-6 lg:gap-2 portrait:bottom-[13%]"
-        style={{
-          marginRight: 'env(safe-area-inset-right)',
-          marginBottom: 'env(safe-area-inset-bottom)',
-        }}
-      >
-        {/* Weapon Switch Pill (spans both columns) */}
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onSwapWeapon();
-          }}
+          onPointerDown={tap(onSwapWeapon)}
           aria-label="Switch weapon"
-          className="touch-none-strict col-span-2 flex w-[98px] flex-col items-center rounded-xl bg-slate-950/86 px-2 py-1.5 backdrop-blur-md active:scale-95 lg:w-[114px]"
-          style={{
-            boxShadow: `0 0 0 1.5px ${wSpec.color}99, 0 0 14px -6px ${wSpec.glow}`,
-          }}
+          className="touch-none-strict col-span-2 flex w-[92px] flex-col items-center rounded-xl bg-slate-950/70 px-2 py-1.5 backdrop-blur-md active:scale-95"
+          style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}99, 0 0 14px -6px ${wSpec.glow}` }}
         >
           <div className="flex w-full items-center justify-between gap-1">
             <span
@@ -398,20 +349,15 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           </span>
         </button>
 
-        {/* Grenade Button */}
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onGrenade();
-          }}
+          onPointerDown={tap(onGrenade)}
           aria-label="Throw grenade"
-          className={`touch-none-strict relative flex h-11 w-11 items-center justify-center rounded-full backdrop-blur-md active:scale-95 lg:h-13 lg:w-13 ${
+          className={`touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md active:scale-95 ${
             grenadeReady
               ? 'bg-rose-500/28 text-rose-200 ring-2 ring-rose-400/80'
-              : 'bg-slate-950/82 text-slate-500 ring-1 ring-white/15'
+              : 'bg-slate-950/70 text-slate-500 ring-1 ring-white/15'
           }`}
         >
           {!grenadeReady && (
@@ -429,7 +375,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             </svg>
           )}
           {grenadeReady ? (
-            <Bomb className="h-4 w-4 lg:h-5 lg:w-5" />
+            <Bomb className="h-4 w-4" />
           ) : (
             <span className="font-mono-num text-[11px] font-bold text-rose-200">
               {Math.ceil(grenadeCooldown)}
@@ -437,17 +383,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
           )}
         </button>
 
-        {/* Reload Button */}
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onReload();
-          }}
+          onPointerDown={tap(onReload)}
           aria-label="Reload weapon"
-          className="touch-none-strict relative flex h-11 w-11 items-center justify-center rounded-full bg-slate-950/82 text-amber-300 ring-1 ring-amber-400/60 backdrop-blur-md active:scale-95 lg:h-13 lg:w-13"
+          className="touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full bg-slate-950/70 text-amber-300 ring-1 ring-amber-400/60 backdrop-blur-md active:scale-95"
         >
           {reloading && (
             <svg className="pointer-events-none absolute inset-0 -rotate-90" viewBox="0 0 56 56">
@@ -463,23 +404,18 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               />
             </svg>
           )}
-          <RefreshCw className={`h-4 w-4 lg:h-5 lg:w-5 ${reloading ? 'animate-spin' : ''}`} />
+          <RefreshCw className={`h-4 w-4 ${reloading ? 'animate-spin' : ''}`} />
         </button>
 
-        {/* Dash Button (spans both columns cleanly as a thumb-friendly pill) */}
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            onDash();
-          }}
+          onPointerDown={tap(onDash)}
           aria-label="Dash"
-          className={`touch-none-strict relative col-span-2 flex h-11 w-[98px] items-center justify-center gap-1.5 overflow-hidden rounded-full backdrop-blur-md active:scale-95 lg:h-12 lg:w-[114px] ${
+          className={`touch-none-strict relative col-span-2 flex h-10 w-[92px] items-center justify-center gap-1.5 overflow-hidden rounded-full backdrop-blur-md active:scale-95 ${
             dashReady
               ? 'bg-cyan-500/28 text-cyan-200 ring-2 ring-cyan-300/80'
-              : 'bg-slate-950/82 text-slate-400 ring-1 ring-white/15'
+              : 'bg-slate-950/70 text-slate-400 ring-1 ring-white/15'
           }`}
         >
           {!dashReady && (
@@ -488,7 +424,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               style={{ width: `${Math.max(0, Math.min(100, (1 - dashPct) * 100))}%` }}
             />
           )}
-          <Wind className="relative z-10 h-4 w-4 lg:h-5 lg:w-5" />
+          <Wind className="relative z-10 h-4 w-4" />
           <span className="font-mono-num relative z-10 text-[10px] font-bold tracking-wider">
             {dashReady ? 'DASH' : `${Math.ceil(dashCooldown)}s`}
           </span>
