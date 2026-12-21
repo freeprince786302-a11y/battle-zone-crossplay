@@ -1,0 +1,571 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  Bomb,
+  Flame,
+  Gamepad2,
+  LogOut,
+  Package,
+  RefreshCw,
+  Smile,
+  Sparkles,
+  Volume2,
+  VolumeX,
+  Wind,
+  Zap,
+} from 'lucide-react';
+import { EMOTE_MAP, EMOTE_ORDER, MAPS, PERKS, WEAPONS, WIN_KILLS } from '../game/constants';
+import { DeviceType, EmoteType, HudSnapshot, PerkId } from '../game/types';
+
+interface GameHudProps {
+  hud: HudSnapshot;
+  muted: boolean;
+  showTouchHud: boolean;
+  onToggleTouchHud: () => void;
+  onToggleMute: () => void;
+  onLeave: () => void;
+  onSelectPerk: (perk: PerkId) => void;
+  onEmote: (emote: EmoteType) => void;
+}
+
+const PERK_KEYS = ['Z', 'X', 'C'];
+
+function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+function renderTinyDeviceTag(deviceType?: DeviceType, isBot?: boolean) {
+  if (isBot) {
+    return (
+      <span className="font-mono-num shrink-0 rounded bg-slate-700/75 px-1 text-[8px] font-bold leading-tight text-slate-300">
+        BOT
+      </span>
+    );
+  }
+  const isMob = deviceType === 'mob';
+  return (
+    <span
+      className={`font-mono-num shrink-0 rounded px-1 text-[8px] font-bold leading-tight ${
+        isMob
+          ? 'bg-emerald-500/25 text-emerald-300'
+          : 'bg-sky-500/25 text-sky-300'
+      }`}
+    >
+      {isMob ? 'MOB' : 'PC'}
+    </span>
+  );
+}
+
+export const GameHud: React.FC<GameHudProps> = ({
+  hud,
+  muted,
+  showTouchHud,
+  onToggleTouchHud,
+  onToggleMute,
+  onLeave,
+  onSelectPerk,
+  onEmote,
+}) => {
+  const [emoteOpen, setEmoteOpen] = useState(false);
+
+  const hpPct =
+    hud.localMaxHp > 0 ? Math.max(0, Math.min(100, (hud.localHp / hud.localMaxHp) * 100)) : 0;
+  const shPct =
+    hud.localMaxShield > 0
+      ? Math.max(0, Math.min(100, (hud.localShield / hud.localMaxShield) * 100))
+      : 0;
+  const xpPct =
+    hud.localNextLevelXp > 0
+      ? Math.max(0, Math.min(100, (hud.localXp / hud.localNextLevelXp) * 100))
+      : 0;
+  const lowHp = hud.localAlive && hpPct > 0 && hpPct <= 25;
+
+  const wSpec = WEAPONS[hud.localWeapon];
+  const magPct = hud.localMagMax > 0 ? Math.max(0, Math.min(100, (hud.localMag / hud.localMagMax) * 100)) : 0;
+  const dashReady = hud.localDashCooldown <= 0.05;
+  const grenadeReady = hud.localGrenadeCooldown <= 0.05;
+
+  const chaos = hud.activeChaos;
+  const chaosMeta =
+    chaos?.type === 'OVERDRIVE'
+      ? { label: 'OVERDRIVE', color: '#facc15', icon: <Zap className="h-3 w-3 shrink-0" /> }
+      : chaos?.type === 'METEOR_STRIKE'
+        ? { label: 'METEOR', color: '#fb923c', icon: <Flame className="h-3 w-3 shrink-0" /> }
+        : chaos?.type === 'SUPPLY_DROP'
+          ? {
+              label: 'SUPPLY DROP',
+              color: '#34d399',
+              icon: <Package className="h-3 w-3 shrink-0" />,
+            }
+          : null;
+
+  const formatKillVerb = (weapon: HudSnapshot['killFeed'][number]['weapon']) => {
+    if (weapon === 'zone') return 'zone';
+    if (weapon === 'lava') return 'lava';
+    if (weapon === 'meteor') return 'meteor';
+    if (weapon === 'grenade') return 'boom';
+    return 'KO';
+  };
+
+  const handlePickEmote = (id: EmoteType) => {
+    onEmote(id);
+    setEmoteOpen(false);
+  };
+
+  return (
+    <>
+      {lowHp && (
+        <div
+          className="animate-low-hp pointer-events-none fixed inset-0 z-10"
+          style={{
+            boxShadow: 'inset 0 0 84px 16px rgba(244, 63, 94, 0.55)',
+          }}
+        />
+      )}
+
+      {/* Top Responsive Bar: clears Top-Left canvas radar, centers Scoreboard/Timer with PC/MOB badges, places HP/XP/Emote/Touch-Toggle Top-Right */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-1.5 pt-safe pl-safe pr-safe sm:gap-2">
+        {/* Left spacer matching the top-left circular canvas radar width */}
+        <div className="w-[82px] shrink-0 sm:w-[96px] lg:w-[132px]" aria-hidden="true" />
+
+        {/* Top-Center: Compact Scoreboard & Match/Event Timer */}
+        <div className="flex min-w-0 flex-1 flex-col items-center gap-1 px-0.5 sm:px-1">
+          <div className="no-scrollbar flex max-w-full items-center justify-start gap-1 overflow-x-auto rounded-xl bg-slate-950/76 p-1 ring-1 ring-white/10 backdrop-blur-md sm:justify-center">
+            {hud.players.slice(0, 4).map((p) => {
+              const isLocal = p.id === hud.localId;
+              const pHp = p.maxHp > 0 ? Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100)) : 0;
+              return (
+                <div
+                  key={p.id}
+                  className={`flex min-w-[66px] max-w-[132px] shrink-0 flex-col rounded-lg px-2 py-0.5 ${
+                    isLocal ? 'bg-slate-800/90 ring-1 ring-cyan-400/55' : 'bg-slate-900/55'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <span
+                        className="truncate text-[10px] font-semibold leading-tight"
+                        style={{ color: isLocal ? '#ffffff' : p.color }}
+                      >
+                        {p.name}
+                      </span>
+                      <span className="hidden sm:inline-flex">
+                        {renderTinyDeviceTag(p.deviceType, p.isBot)}
+                      </span>
+                    </div>
+                    <span className="font-mono-num shrink-0 text-[11px] font-bold leading-none text-white">
+                      {p.kills}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full transition-all duration-150"
+                      style={{
+                        width: `${p.alive ? pHp : 0}%`,
+                        backgroundColor: p.color,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Match Timer + Zone + Room + Chaos Event Chip */}
+          <div className="flex flex-wrap items-center justify-center gap-1">
+            <div className="flex items-center gap-1.5 rounded-md bg-slate-950/78 px-2 py-0.5 text-[10px] font-semibold text-slate-300 ring-1 ring-white/10 backdrop-blur-sm">
+              <span className="font-mono-num font-bold text-white">
+                {formatClock(hud.matchTime)}
+              </span>
+              <span className="text-slate-600">·</span>
+              <span className="text-cyan-300">Z{hud.zoneStage}</span>
+              <span className="hidden text-slate-600 sm:inline">·</span>
+              <span className="hidden text-slate-400 sm:inline">FT{WIN_KILLS}</span>
+              <span className="hidden text-slate-600 md:inline">·</span>
+              <span className="hidden truncate md:inline" style={{ color: MAPS[hud.mapId].accent }}>
+                {hud.roomCode || MAPS[hud.mapId].name}
+              </span>
+            </div>
+
+            {chaos && chaosMeta && (
+              <div
+                className="flex items-center gap-1 rounded-md bg-slate-950/88 px-2 py-0.5 text-[10px] font-bold tracking-wide backdrop-blur-sm"
+                style={{
+                  color: chaosMeta.color,
+                  boxShadow: `0 0 0 1px ${chaosMeta.color}88`,
+                }}
+              >
+                {chaosMeta.icon}
+                <span>{chaosMeta.label}</span>
+                {chaos.timer > 0 && (
+                  <span className="font-mono-num text-white">{Math.ceil(chaos.timer)}s</span>
+                )}
+              </div>
+            )}
+
+            {hud.localOutsideZone && hud.localAlive && (
+              <div className="flex items-center gap-1 rounded-md bg-rose-600/90 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white ring-1 ring-rose-300/60">
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                ZONE
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Top-Right: Health/Shield/XP Card, Emote, Touch HUD Toggle, Mute, Leave */}
+        <div
+          className="pointer-events-auto relative flex shrink-0 flex-col items-end gap-1"
+          data-ui-control="true"
+        >
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            {/* Compact HP / Shield / XP Card */}
+            <div className="hidden w-[124px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md sm:flex lg:w-[152px]">
+              <div className="flex items-center justify-between text-[10px] font-semibold leading-none">
+                <span className={lowHp ? 'text-rose-400' : 'text-emerald-300'}>
+                  HP <span className="font-mono-num text-white">{hud.localHp}</span>
+                </span>
+                <span className="text-sky-300">
+                  SH <span className="font-mono-num text-white">{hud.localShield}</span>
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full transition-all duration-100"
+                  style={{
+                    width: `${hpPct}%`,
+                    backgroundColor: hpPct > 50 ? '#34d399' : hpPct > 25 ? '#fbbf24' : '#fb7185',
+                  }}
+                />
+              </div>
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800/80">
+                <div
+                  className="h-full bg-sky-400 transition-all duration-100"
+                  style={{ width: `${shPct}%` }}
+                />
+              </div>
+              <div className="mt-0.5 flex items-center gap-1">
+                <span className="font-mono-num shrink-0 text-[9px] font-bold leading-none text-amber-300">
+                  L{hud.localLevel}
+                </span>
+                <div className="h-1 flex-1 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-150"
+                    style={{ width: `${xpPct}%` }}
+                  />
+                </div>
+                {hud.localPerks.length > 0 && (
+                  <span className="font-mono-num shrink-0 text-[9px] font-semibold leading-none text-slate-300">
+                    {hud.localPerks.length}P
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Emote Button */}
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                setEmoteOpen((prev) => !prev);
+              }}
+              aria-label="Toggle emotes"
+              className={`touch-none-strict flex h-9 w-9 items-center justify-center rounded-lg backdrop-blur-md active:scale-95 lg:h-10 lg:w-10 ${
+                emoteOpen
+                  ? 'bg-amber-400/30 text-amber-200 ring-2 ring-amber-300'
+                  : 'bg-slate-950/78 text-slate-200 ring-1 ring-white/10'
+              }`}
+            >
+              <Smile className="h-4 w-4" />
+            </button>
+
+            {/* Touch HUD Toggle (PC/testing convenience) */}
+            <button
+              type="button"
+              onClick={onToggleTouchHud}
+              title={showTouchHud ? 'Hide Touch Controls' : 'Show Touch Controls'}
+              aria-label="Toggle touch HUD"
+              className={`flex h-9 w-9 items-center justify-center rounded-lg backdrop-blur-md active:scale-95 lg:h-10 lg:w-10 ${
+                showTouchHud
+                  ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-400/50'
+                  : 'bg-slate-950/78 text-slate-300 ring-1 ring-white/10'
+              }`}
+            >
+              <Gamepad2 className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleMute}
+              aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-950/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md active:scale-95 lg:h-10 lg:w-10"
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-rose-400" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-cyan-300" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onLeave}
+              aria-label="Leave match"
+              className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-950/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md active:scale-95 lg:h-10 lg:w-10"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Mobile portrait compact HP/SH/XP card below top-right icon buttons */}
+          <div className="flex w-[144px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md sm:hidden">
+            <div className="flex items-center justify-between text-[10px] font-semibold leading-none">
+              <span className={lowHp ? 'text-rose-400' : 'text-emerald-300'}>
+                HP <span className="font-mono-num text-white">{hud.localHp}</span>
+              </span>
+              <span className="text-sky-300">
+                SH <span className="font-mono-num text-white">{hud.localShield}</span>
+              </span>
+              <span className="font-mono-num text-amber-300">L{hud.localLevel}</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full transition-all duration-100"
+                style={{
+                  width: `${hpPct}%`,
+                  backgroundColor: hpPct > 50 ? '#34d399' : hpPct > 25 ? '#fbbf24' : '#fb7185',
+                }}
+              />
+            </div>
+            <div className="h-1 w-full overflow-hidden rounded-full bg-slate-800/80">
+              <div className="h-full bg-sky-400" style={{ width: `${shPct}%` }} />
+            </div>
+            <div className="h-0.5 w-full overflow-hidden rounded-full bg-slate-800/80">
+              <div className="h-full bg-amber-400" style={{ width: `${xpPct}%` }} />
+            </div>
+          </div>
+
+          {/* Emote Popover drops downward cleanly from Top-Right */}
+          {emoteOpen && (
+            <div className="animate-feed-in flex items-center gap-1.5 rounded-full bg-slate-950/92 p-1.5 ring-1 ring-white/15 backdrop-blur-md">
+              {EMOTE_ORDER.map((id) => {
+                const spec = EMOTE_MAP[id];
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      handlePickEmote(id);
+                    }}
+                    className="touch-none-strict flex h-9 w-9 items-center justify-center rounded-full bg-slate-800/90 text-base transition-transform active:scale-90"
+                    style={{ boxShadow: `0 0 0 1px ${spec.color}77` }}
+                  >
+                    {id === 'gg' ? (
+                      <span
+                        className="font-display text-xs font-extrabold"
+                        style={{ color: spec.color }}
+                      >
+                        GG
+                      </span>
+                    ) : (
+                      spec.display
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Compact Kill-Feed tucked cleanly below Top-Left circular radar */}
+      {hud.killFeed.length > 0 && (
+        <div
+          className="pointer-events-none fixed left-2.5 top-[92px] z-20 flex flex-col items-start gap-1 sm:left-3 sm:top-[104px] lg:left-4 lg:top-[142px]"
+          style={{ marginLeft: 'env(safe-area-inset-left)', marginTop: 'env(safe-area-inset-top)' }}
+        >
+          {hud.killFeed.slice(0, 3).map((entry) => (
+            <div
+              key={entry.id}
+              className="animate-feed-in flex max-w-[175px] items-center gap-1 rounded-md bg-slate-950/76 px-2 py-0.5 text-[10px] font-medium text-slate-200 ring-1 ring-white/10 backdrop-blur-sm lg:max-w-[220px] lg:text-[11px]"
+            >
+              <span className="truncate font-semibold" style={{ color: entry.killerColor }}>
+                {entry.killerName}
+              </span>
+              <span className="shrink-0 rounded bg-white/10 px-1 text-[9px] font-bold uppercase text-slate-300">
+                {formatKillVerb(entry.weapon)}
+              </span>
+              <span className="truncate font-semibold" style={{ color: entry.victimColor }}>
+                {entry.victimName}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* PC Compact Weapon & Cooldown Bar (shown only when Touch HUD is hidden) */}
+      {!showTouchHud && hud.phase === 'PLAYING' && (
+        <div className="pointer-events-none fixed bottom-4 right-4 z-20 flex items-end gap-2">
+          <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 px-3 py-2 ring-1 ring-white/10 backdrop-blur-md">
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
+                  dashReady ? 'bg-cyan-500/20 text-cyan-300 ring-cyan-400/50' : 'bg-slate-900 text-slate-500 ring-white/10'
+                }`}
+              >
+                {dashReady ? (
+                  <Wind className="h-4 w-4" />
+                ) : (
+                  <span className="font-mono-num text-[11px] font-bold text-cyan-300">
+                    {Math.ceil(hud.localDashCooldown)}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">SPC</span>
+            </div>
+
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
+                  grenadeReady ? 'bg-rose-500/20 text-rose-300 ring-rose-400/50' : 'bg-slate-900 text-slate-500 ring-white/10'
+                }`}
+              >
+                {grenadeReady ? (
+                  <Bomb className="h-4 w-4" />
+                ) : (
+                  <span className="font-mono-num text-[11px] font-bold text-rose-300">
+                    {Math.ceil(hud.localGrenadeCooldown)}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">G</span>
+            </div>
+
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
+                  hud.localReloading
+                    ? 'bg-amber-500/25 text-amber-300 ring-amber-400/60'
+                    : 'bg-slate-900 text-amber-300 ring-white/10'
+                }`}
+              >
+                <RefreshCw className={`h-4 w-4 ${hud.localReloading ? 'animate-spin' : ''}`} />
+              </div>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">R</span>
+            </div>
+          </div>
+
+          <div
+            className="flex min-w-[144px] flex-col rounded-xl bg-slate-950/84 px-3.5 py-2 backdrop-blur-md"
+            style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}88` }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display text-sm font-extrabold tracking-wide" style={{ color: wSpec.color }}>
+                {wSpec.name}
+              </span>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">Q / WHL</span>
+            </div>
+            <div className="mt-0.5 flex items-baseline justify-between gap-2">
+              <span className="font-mono-num text-lg font-bold leading-none text-white">
+                {hud.localMag}
+                <span className="text-xs font-normal text-slate-400"> / {hud.localReserve}</span>
+              </span>
+              <span className="font-mono-num text-[10px] text-slate-400">
+                {hud.localUnlockedWeapons.length} guns
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div
+                className="h-full transition-all duration-100"
+                style={{ width: `${magPct}%`, backgroundColor: wSpec.color }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Non-blocking 3-Card Mid-Match Perk Picker floating cleanly under Top-Center bar */}
+      {hud.localPendingPerkChoices.length > 0 && hud.phase === 'PLAYING' && (
+        <div
+          className="pointer-events-none fixed inset-x-0 top-[76px] z-30 flex flex-col items-center px-3 lg:top-[82px]"
+          data-ui-control="true"
+        >
+          <div className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-amber-300 ring-1 ring-amber-400/50 backdrop-blur-md">
+            <Sparkles className="h-3 w-3" />
+            LEVEL {hud.localLevel} · PICK A PERK
+          </div>
+          <div className="pointer-events-auto grid w-full max-w-[420px] grid-cols-3 gap-1.5">
+            {hud.localPendingPerkChoices.slice(0, 3).map((perkId, idx) => {
+              const perk = PERKS[perkId];
+              return (
+                <button
+                  key={perkId}
+                  type="button"
+                  onClick={() => onSelectPerk(perkId)}
+                  className="flex min-h-[58px] flex-col items-center justify-center rounded-xl bg-slate-950/92 px-1.5 py-1.5 text-center backdrop-blur-md transition-transform active:scale-95 hover:bg-slate-900"
+                  style={{
+                    boxShadow: `0 0 0 1.5px ${perk.color}cc, 0 8px 18px -8px ${perk.color}66`,
+                  }}
+                >
+                  <span
+                    className="text-[10px] font-extrabold leading-tight lg:text-xs"
+                    style={{ color: perk.color }}
+                  >
+                    {perk.name}
+                  </span>
+                  <span className="mt-0.5 text-[9px] leading-tight text-slate-200 lg:text-[10px]">
+                    {perk.desc}
+                  </span>
+                  <span className="font-mono-num mt-0.5 hidden rounded bg-white/10 px-1 text-[8px] font-bold text-slate-300 lg:inline-block">
+                    [{PERK_KEYS[idx]}]
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Epic Kill-Streak & Chaos Announcement Banner */}
+      {hud.announcement && (
+        <div
+          key={hud.announcement.id}
+          className="animate-announce pointer-events-none fixed inset-x-0 top-[24%] z-30 flex flex-col items-center justify-center px-4 text-center"
+        >
+          <div
+            className="font-display text-[clamp(2rem,6vw,3.6rem)] font-extrabold leading-none tracking-wider drop-shadow-[0_4px_24px_rgba(0,0,0,0.95)]"
+            style={{
+              color: hud.announcement.color,
+              textShadow: `0 0 28px ${hud.announcement.color}bb, 0 4px 12px rgba(2,6,23,0.95)`,
+            }}
+          >
+            {hud.announcement.title}
+          </div>
+          {hud.announcement.subtitle && (
+            <div className="mt-1 rounded-md bg-slate-950/78 px-3 py-0.5 text-[11px] font-bold tracking-widest text-white ring-1 ring-white/15 backdrop-blur-sm">
+              {hud.announcement.subtitle}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Respawn Countdown Overlay */}
+      {!hud.localAlive && hud.phase === 'PLAYING' && (
+        <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-slate-950/32">
+          <div className="rounded-2xl bg-slate-950/88 px-7 py-4 text-center ring-1 ring-rose-400/40 backdrop-blur-md">
+            <p className="font-display text-2xl font-bold tracking-wide text-rose-400">
+              ELIMINATED
+            </p>
+            <p className="font-mono-num mt-0.5 text-3xl font-bold text-white">
+              {Math.ceil(hud.localRespawnTimer)}s
+            </p>
+            <p className="text-xs text-slate-400">Respawning</p>
+          </div>
+        </div>
+      )}
+    </>
+  );
+};

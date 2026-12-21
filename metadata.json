@@ -1,0 +1,6 @@
+{
+  "name": "BATTLE ZONE MOBILE",
+  "description": "Mobile-first 2D top-down multiplayer survival shooter with neon cyber-arcade visuals, virtual touch joysticks, PeerJS room multiplayer, and 3 sci-fi weapons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
