@@ -36,6 +36,7 @@ import {
   MapId,
   NetworkRole,
 } from '../game/types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LobbyScreenProps {
   phase: GamePhase;
@@ -186,6 +187,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onToggleTouchHud}

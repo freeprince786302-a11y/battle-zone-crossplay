@@ -1,0 +1,126 @@
+/* Battle Zone Crossplay - Safe Network-First Service Worker */
+const CACHE_NAME = 'battlezone-crossplay-v1';
+
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icons/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/apple-touch-icon.png',
+];
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.allSettled(
+        APP_SHELL.map((url) =>
+          cache.add(url).catch(() => {
+            // Skip individual optional precache failures so install never breaks
+          })
+        )
+      )
+    )
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+function shouldBypass(request, url) {
+  // Never intercept non-GET or non-http(s) requests (ws, wss, chrome-extension, etc.)
+  if (request.method !== 'GET') return true;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return true;
+
+  // Never interfere with Vite HMR / dev endpoints
+  if (
+    url.pathname.startsWith('/@vite') ||
+    url.pathname.startsWith('/@react-refresh') ||
+    url.pathname.startsWith('/__vite') ||
+    url.searchParams.has('t')
+  ) {
+    return true;
+  }
+
+  // Never intercept PeerJS signaling, WebRTC, or cross-origin API traffic
+  const host = url.hostname.toLowerCase();
+  if (
+    host.includes('peerjs') ||
+    host.includes('0.peerjs.com') ||
+    url.pathname.includes('/peerjs') ||
+    url.pathname.startsWith('/api/')
+  ) {
+    return true;
+  }
+
+  // Only cache same-origin requests (avoid breaking external CDNs / fonts / analytics)
+  if (url.origin !== self.location.origin) {
+    return true;
+  }
+
+  return false;
+}
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  let url;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return;
+  }
+
+  if (shouldBypass(request, url)) {
+    return;
+  }
+
+  // Navigation requests: network-first with cached shell fallback
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cached = await caches.match(request);
+          return cached || caches.match('/index.html') || caches.match('/');
+        })
+    );
+    return;
+  }
+
+  // Static same-origin assets: network-first with cache fallback
+  event.respondWith(
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok && response.type === 'basic') {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        return new Response('Offline', { status: 503, statusText: 'Offline' });
+      })
+  );
+});

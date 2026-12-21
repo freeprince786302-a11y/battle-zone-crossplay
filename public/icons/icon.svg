@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="50%" r="55%">
+      <stop offset="0%" stop-color="#0f2847" />
+      <stop offset="65%" stop-color="#090d16" />
+      <stop offset="100%" stop-color="#060911" />
+    </radialGradient>
+    <linearGradient id="cyanGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67e8f9" />
+      <stop offset="50%" stop-color="#22d3ee" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#f97316" />
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="8" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed background (#090d16) -->
+  <rect width="512" height="512" fill="url(#bgGlow)" />
+
+  <!-- Subtle cyber grid -->
+  <g stroke="#22d3ee" stroke-opacity="0.09" stroke-width="2">
+    <path d="M128 0v512M256 0v512M384 0v512M0 128h512M0 256h512M0 384h512" />
+  </g>
+
+  <!-- Safe-zone centered glowing tactical crosshair emblem (within central 70%) -->
+  <g filter="url(#glow)" transform="translate(256 256)">
+    <!-- Outer octagon shield ring -->
+    <polygon
+      points="0,-136 96,-96 136,0 96,96 0,136 -96,96 -136,0 -96,-96"
+      fill="#0b172a"
+      fill-opacity="0.72"
+      stroke="url(#cyanGrad)"
+      stroke-width="14"
+      stroke-linejoin="round"
+    />
+
+    <!-- Inner target ring -->
+    <circle cx="0" cy="0" r="78" fill="none" stroke="#38bdf8" stroke-width="10" stroke-opacity="0.9" />
+
+    <!-- Crosshair ticks -->
+    <g stroke="#67e8f9" stroke-width="14" stroke-linecap="round">
+      <line x1="0" y1="-152" x2="0" y2="-92" />
+      <line x1="0" y1="92" x2="0" y2="152" />
+      <line x1="-152" y1="0" x2="-92" y2="0" />
+      <line x1="92" y1="0" x2="152" y2="0" />
+    </g>
+
+    <!-- Diagonal energy brackets -->
+    <g stroke="#a855f7" stroke-width="8" stroke-linecap="round" stroke-opacity="0.85">
+      <line x1="-58" y1="-58" x2="-40" y2="-40" />
+      <line x1="58" y1="-58" x2="40" y2="-40" />
+      <line x1="-58" y1="58" x2="-40" y2="40" />
+      <line x1="58" y1="58" x2="40" y2="40" />
+    </g>
+
+    <!-- Center glowing core diamond -->
+    <polygon points="0,-28 28,0 0,28 -28,0" fill="url(#accentGrad)" />
+    <circle cx="0" cy="0" r="9" fill="#ffffff" />
+  </g>
+</svg>
