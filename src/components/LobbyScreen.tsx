@@ -58,6 +58,7 @@ interface LobbyScreenProps {
   muted: boolean;
   showTouchHud: boolean;
   graphicsQuality: GraphicsQuality;
+  rotated?: boolean;
   onQualityChange: (quality: GraphicsQuality) => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
@@ -108,6 +109,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   muted,
   showTouchHud,
   graphicsQuality,
+  rotated = false,
   onQualityChange,
   onToggleTouchHud,
   onToggleMute,
@@ -174,7 +176,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   return (
-    <div className="relative flex h-[100dvh] w-full flex-col overflow-y-auto overflow-x-hidden bg-[#080e1c] text-slate-100 md:overflow-hidden">
+    <div
+      className={`relative flex h-full w-full flex-col overflow-x-hidden bg-[#080e1c] text-slate-100 ${
+        rotated ? 'overflow-y-auto' : 'overflow-y-auto md:overflow-hidden'
+      }`}
+    >
       {/* Full-bleed Arena Key Art Backdrop */}
       <div className="pointer-events-none fixed inset-0 z-0">
         <img
@@ -187,12 +193,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       {/* Slim Cross-Platform Header */}
-      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pt-safe pl-safe pr-safe sm:flex-nowrap sm:px-5 lg:px-6 lg:py-2.5">
+      <header
+        className={`relative z-10 flex shrink-0 items-center justify-between gap-x-2 gap-y-1.5 px-3 pt-safe pl-safe pr-safe sm:flex-nowrap sm:px-5 lg:px-6 lg:py-2.5 ${
+          rotated ? 'flex-nowrap px-4' : 'flex-wrap'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="font-display shrink-0 whitespace-nowrap text-base font-extrabold tracking-wide text-white sm:text-2xl">
+          <div
+            className={`font-display shrink-0 whitespace-nowrap font-extrabold tracking-wide text-white sm:text-2xl ${
+              rotated ? 'text-xl' : 'text-base'
+            }`}
+          >
             BATTLE ZONE <span className="text-cyan-400">CROSSPLAY</span>
           </div>
-          <span className="hidden truncate text-xs text-slate-400 md:inline">
+          <span
+            className={`truncate text-xs text-slate-400 ${rotated ? 'hidden lg:inline' : 'hidden md:inline'}`}
+          >
             PC &amp; Mobile Rooms · First to 10 Eliminations
           </span>
         </div>
@@ -274,9 +290,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       {/* Main Responsive Grid: Stacks cleanly on portrait phones, single-screen wide grid on landscape/tablet/desktop */}
       <main className="relative z-10 mx-auto flex min-h-0 w-full max-w-6xl flex-1 items-center px-3 pb-safe pl-safe pr-safe pt-2 sm:px-5 lg:px-6 lg:pb-5">
         {phase === 'STAGING' ? (
-          <div className="grid w-full grid-cols-1 gap-3 rounded-2xl bg-slate-950/82 p-3.5 ring-1 ring-white/10 backdrop-blur-xl md:max-h-[348px] md:grid-cols-12 lg:max-h-[470px] lg:gap-5 lg:p-5">
+          <div
+            className={`grid w-full gap-3 rounded-2xl bg-slate-950/82 p-3.5 ring-1 ring-white/10 backdrop-blur-xl lg:max-h-[470px] lg:gap-5 lg:p-5 ${
+              rotated
+                ? 'max-h-[348px] grid-cols-12'
+                : 'grid-cols-1 md:max-h-[348px] md:grid-cols-12'
+            }`}
+          >
             {/* Left Staging Column: Room Code + Map Selector */}
-            <div className="flex min-h-0 flex-col justify-between gap-2.5 md:col-span-5">
+            <div
+              className={`flex min-h-0 flex-col justify-between gap-2.5 ${
+                rotated ? 'col-span-5' : 'md:col-span-5'
+              }`}
+            >
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -386,7 +412,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </div>
 
             {/* Right Staging Column: Players 2x2 with PC/MOB badges + Start Match */}
-            <div className="flex min-h-0 flex-col justify-between gap-2.5 md:col-span-7">
+            <div
+              className={`flex min-h-0 flex-col justify-between gap-2.5 ${
+                rotated ? 'col-span-7' : 'md:col-span-7'
+              }`}
+            >
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-xs font-medium text-slate-400">
                   <span className="flex items-center gap-1.5">
@@ -471,9 +501,19 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </div>
         ) : (
           /* Responsive Cross-Platform Lobby Grid */
-          <div className="grid w-full grid-cols-1 gap-3 md:max-h-[348px] md:grid-cols-12 lg:max-h-[500px] lg:gap-5">
+          <div
+            className={`grid w-full gap-3 lg:max-h-[500px] lg:gap-5 ${
+              rotated
+                ? 'max-h-[348px] grid-cols-12'
+                : 'grid-cols-1 md:max-h-[348px] md:grid-cols-12'
+            }`}
+          >
             {/* Left Column: Callsign + Hero 2x2 + Map 3-Card Row */}
-            <section className="flex min-h-0 flex-col justify-between gap-2.5 rounded-2xl bg-slate-950/80 p-3 ring-1 ring-white/10 backdrop-blur-xl md:col-span-7 lg:p-5">
+            <section
+              className={`flex min-h-0 flex-col justify-between gap-2.5 rounded-2xl bg-slate-950/80 p-3 ring-1 ring-white/10 backdrop-blur-xl lg:p-5 ${
+                rotated ? 'col-span-7' : 'md:col-span-7'
+              }`}
+            >
               {/* Callsign row */}
               <div className="flex items-center gap-2.5">
                 <label
@@ -606,7 +646,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             </section>
 
             {/* Right Column: Mode Selector + Create/Join or Solo Actions */}
-            <section className="flex min-h-0 flex-col justify-between gap-2 rounded-2xl bg-slate-950/80 p-3 ring-1 ring-white/10 backdrop-blur-xl md:col-span-5 lg:p-5">
+            <section
+              className={`flex min-h-0 flex-col justify-between gap-2 rounded-2xl bg-slate-950/80 p-3 ring-1 ring-white/10 backdrop-blur-xl lg:p-5 ${
+                rotated ? 'col-span-5' : 'md:col-span-5'
+              }`}
+            >
               {!joinOpen ? (
                 <div className="flex h-full flex-col justify-between gap-2.5">
                   <div>

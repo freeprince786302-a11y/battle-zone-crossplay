@@ -6,6 +6,13 @@
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
 
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
 @layer base {
   html,
   body,
@@ -39,19 +46,34 @@
 }
 
 .pt-safe {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-top: max(0.5rem, var(--safe-top));
 }
 
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.5rem, var(--safe-bottom));
 }
 
 .pl-safe {
-  padding-left: max(0.5rem, env(safe-area-inset-left));
+  padding-left: max(0.5rem, var(--safe-left));
 }
 
 .pr-safe {
-  padding-right: max(0.5rem, env(safe-area-inset-right));
+  padding-right: max(0.5rem, var(--safe-right));
+}
+
+.app-rotated {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100dvh;
+  height: 100dvw;
+  transform-origin: top left;
+  transform: translateX(100dvw) rotate(90deg);
+  overflow: hidden;
+  --safe-top: env(safe-area-inset-right, 0px);
+  --safe-right: env(safe-area-inset-bottom, 0px);
+  --safe-bottom: env(safe-area-inset-left, 0px);
+  --safe-left: env(safe-area-inset-top, 0px);
 }
 
 @keyframes subtlePulse {
@@ -109,15 +131,28 @@
 
 @media (orientation: landscape) and (max-height: 480px) {
   .pt-safe {
-    padding-top: max(0.35rem, env(safe-area-inset-top));
+    padding-top: max(0.35rem, var(--safe-top));
   }
   .pb-safe {
-    padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
+    padding-bottom: max(0.35rem, var(--safe-bottom));
   }
   .pl-safe {
-    padding-left: max(0.75rem, env(safe-area-inset-left));
+    padding-left: max(0.75rem, var(--safe-left));
   }
   .pr-safe {
-    padding-right: max(0.75rem, env(safe-area-inset-right));
+    padding-right: max(0.75rem, var(--safe-right));
   }
+}
+
+.app-rotated .pt-safe {
+  padding-top: max(0.35rem, var(--safe-top));
+}
+.app-rotated .pb-safe {
+  padding-bottom: max(0.35rem, var(--safe-bottom));
+}
+.app-rotated .pl-safe {
+  padding-left: max(0.75rem, var(--safe-left));
+}
+.app-rotated .pr-safe {
+  padding-right: max(0.75rem, var(--safe-right));
 }

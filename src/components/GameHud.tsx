@@ -22,6 +22,7 @@ interface GameHudProps {
   muted: boolean;
   showTouchHud: boolean;
   graphicsQuality: GraphicsQuality;
+  rotated?: boolean;
   onCycleQuality: () => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
@@ -66,6 +67,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   muted,
   showTouchHud,
   graphicsQuality,
+  rotated = false,
   onCycleQuality,
   onToggleTouchHud,
   onToggleMute,
@@ -133,11 +135,18 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Top Responsive Bar: clears Top-Left canvas radar, centers Scoreboard/Timer with PC/MOB badges, places HP/XP/Emote/Touch-Toggle Top-Right */}
       <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between gap-1.5 pt-safe pl-safe pr-safe sm:gap-2">
         {/* Left spacer matching the top-left circular canvas radar width */}
-        <div className="w-[82px] shrink-0 sm:w-[96px] lg:w-[132px]" aria-hidden="true" />
+        <div
+          className={`shrink-0 lg:w-[132px] ${rotated ? 'w-[96px]' : 'w-[82px] sm:w-[96px]'}`}
+          aria-hidden="true"
+        />
 
         {/* Top-Center: Compact Scoreboard & Match/Event Timer */}
         <div className="flex min-w-0 flex-1 flex-col items-center gap-1 px-0.5 sm:px-1">
-          <div className="no-scrollbar flex max-w-full items-center justify-start gap-1 overflow-x-auto rounded-xl bg-slate-950/76 p-1 ring-1 ring-white/10 backdrop-blur-md sm:justify-center">
+          <div
+            className={`no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-slate-950/76 p-1 ring-1 ring-white/10 backdrop-blur-md ${
+              rotated ? 'justify-center' : 'justify-start sm:justify-center'
+            }`}
+          >
             {hud.players.slice(0, 4).map((p) => {
               const isLocal = p.id === hud.localId;
               const pHp = p.maxHp > 0 ? Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100)) : 0;
@@ -156,7 +165,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       >
                         {p.name}
                       </span>
-                      <span className="hidden sm:inline-flex">
+                      <span className={rotated ? 'inline-flex' : 'hidden sm:inline-flex'}>
                         {renderTinyDeviceTag(p.deviceType, p.isBot)}
                       </span>
                     </div>
@@ -226,7 +235,11 @@ export const GameHud: React.FC<GameHudProps> = ({
         >
           <div className="flex items-center gap-1 sm:gap-1.5">
             {/* Compact HP / Shield / XP Card */}
-            <div className="hidden w-[124px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md sm:flex lg:w-[152px]">
+            <div
+              className={`w-[124px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md lg:w-[152px] ${
+                rotated ? 'flex' : 'hidden sm:flex'
+              }`}
+            >
               <div className="flex items-center justify-between text-[10px] font-semibold leading-none">
                 <span className={lowHp ? 'text-rose-400' : 'text-emerald-300'}>
                   HP <span className="font-mono-num text-white">{hud.localHp}</span>
@@ -341,7 +354,11 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
 
           {/* Mobile portrait compact HP/SH/XP card below top-right icon buttons */}
-          <div className="flex w-[144px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md sm:hidden">
+          <div
+            className={`w-[144px] flex-col gap-0.5 rounded-lg bg-slate-950/78 px-2 py-1 ring-1 ring-white/10 backdrop-blur-md ${
+              rotated ? 'hidden' : 'flex sm:hidden'
+            }`}
+          >
             <div className="flex items-center justify-between text-[10px] font-semibold leading-none">
               <span className={lowHp ? 'text-rose-400' : 'text-emerald-300'}>
                 HP <span className="font-mono-num text-white">{hud.localHp}</span>
@@ -405,8 +422,10 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Compact Kill-Feed tucked cleanly below Top-Left circular radar */}
       {hud.killFeed.length > 0 && (
         <div
-          className="pointer-events-none fixed left-2.5 top-[92px] z-20 flex flex-col items-start gap-1 sm:left-3 sm:top-[104px] lg:left-4 lg:top-[142px]"
-          style={{ marginLeft: 'env(safe-area-inset-left)', marginTop: 'env(safe-area-inset-top)' }}
+          className={`pointer-events-none fixed z-20 flex flex-col items-start gap-1 lg:left-4 lg:top-[142px] ${
+            rotated ? 'left-3 top-[104px]' : 'left-2.5 top-[92px] sm:left-3 sm:top-[104px]'
+          }`}
+          style={{ marginLeft: 'var(--safe-left, 0px)', marginTop: 'var(--safe-top, 0px)' }}
         >
           {hud.killFeed.slice(0, 3).map((entry) => (
             <div

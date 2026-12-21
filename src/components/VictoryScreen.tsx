@@ -5,6 +5,7 @@ import { DeviceType, HudSnapshot } from '../game/types';
 
 interface VictoryScreenProps {
   hud: HudSnapshot;
+  rotated?: boolean;
   onPlayAgain: () => void;
   onBackToLobby: () => void;
 }
@@ -34,6 +35,7 @@ function renderSmallBadge(deviceType?: DeviceType, isBot?: boolean) {
 
 export const VictoryScreen: React.FC<VictoryScreenProps> = ({
   hud,
+  rotated = false,
   onPlayAgain,
   onBackToLobby,
 }) => {
@@ -49,9 +51,17 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-3 pt-safe pb-safe pl-safe pr-safe backdrop-blur-md">
-      <div className="grid w-full max-w-3xl grid-cols-1 items-center gap-3 rounded-2xl bg-slate-900/95 p-4 ring-1 ring-white/15 md:grid-cols-12 lg:gap-5 lg:p-6">
+      <div
+        className={`grid w-full max-w-3xl items-center gap-3 rounded-2xl bg-slate-900/95 p-4 ring-1 ring-white/15 lg:gap-5 lg:p-6 ${
+          rotated ? 'grid-cols-12' : 'grid-cols-1 md:grid-cols-12'
+        }`}
+      >
         {/* Left Column: Result + MVP + Actions */}
-        <div className="flex flex-col justify-between gap-2.5 md:col-span-5">
+        <div
+          className={`flex flex-col justify-between gap-2.5 ${
+            rotated ? 'col-span-5' : 'md:col-span-5'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <div
               className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl lg:h-14 lg:w-14 ${
@@ -130,7 +140,11 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
         </div>
 
         {/* Right Column: Standings Table with PC/MOB/BOT Badges */}
-        <div className="overflow-hidden rounded-xl bg-slate-950/75 ring-1 ring-white/10 md:col-span-7">
+        <div
+          className={`overflow-hidden rounded-xl bg-slate-950/75 ring-1 ring-white/10 ${
+            rotated ? 'col-span-7' : 'md:col-span-7'
+          }`}
+        >
           <div className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-2 border-b border-white/10 px-3 py-1.5 text-[10px] font-medium text-slate-400 lg:gap-3 lg:px-3.5 lg:py-2 lg:text-[11px]">
             <span>Player</span>
             <span className="w-7 text-right">K</span>

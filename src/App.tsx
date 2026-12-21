@@ -6,6 +6,7 @@ import { VictoryScreen } from './components/VictoryScreen';
 import { gameAudio } from './game/audio';
 import { BASE_WEAPON_ORDER, DASH_COOLDOWN, GRENADE_COOLDOWN, WEAPONS } from './game/constants';
 import { GameEngine } from './game/engine';
+import { useIsPortrait } from './game/viewport';
 import {
   GamePhase,
   GraphicsQuality,
@@ -103,6 +104,7 @@ const INITIAL_HUD: HudSnapshot = {
 };
 
 export default function App() {
+  const isPortrait = useIsPortrait();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
 
@@ -182,17 +184,30 @@ export default function App() {
     engine.setGraphicsQuality(graphicsQuality);
     engine.start();
 
-    const onResize = () => engine.resize();
+    let settleTimer: number | undefined;
+    const onResize = () => {
+      engine.resize();
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => engine.resize(true), 120);
+    };
     window.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', onResize);
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', onResize);
 
     return () => {
+      window.clearTimeout(settleTimer);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
+      vv?.removeEventListener('resize', onResize);
       engine.destroy();
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.resize(true);
+  }, [isPortrait]);
 
   const handleToggleTouchHud = () => {
     setShowTouchHud((prev) => {
@@ -289,7 +304,13 @@ export default function App() {
   };
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#080e1c]">
+    <div
+      className={
+        isPortrait
+          ? 'app-rotated bg-[#080e1c]'
+          : 'relative h-[100dvh] w-full overflow-hidden bg-[#080e1c]'
+      }
+    >
       {/* Dedicated Full-Viewport HTML5 Game Canvas */}
       <canvas ref={canvasRef} className="touch-none-strict block h-full w-full" />
 
@@ -309,6 +330,7 @@ export default function App() {
             muted={muted}
             showTouchHud={showTouchHud}
             graphicsQuality={graphicsQuality}
+            rotated={isPortrait}
             onQualityChange={handleQualityChange}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
@@ -333,6 +355,7 @@ export default function App() {
             muted={muted}
             showTouchHud={showTouchHud}
             graphicsQuality={graphicsQuality}
+            rotated={isPortrait}
             onCycleQuality={handleCycleQuality}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
@@ -342,6 +365,7 @@ export default function App() {
           />
           {showTouchHud && (
             <TouchControls
+              rotated={isPortrait}
               weapon={hud.localWeapon}
               unlockedWeapons={hud.localUnlockedWeapons}
               mag={hud.localMag}
@@ -372,6 +396,7 @@ export default function App() {
       {phase === 'GAME_OVER' && (
         <VictoryScreen
           hud={hud}
+          rotated={isPortrait}
           onPlayAgain={handlePlayAgain}
           onBackToLobby={handleLeave}
         />

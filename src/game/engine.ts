@@ -1,4 +1,5 @@
 import { gameAudio } from './audio';
+import { getLogicalRect, getLogicalViewport, toLogical } from './viewport';
 import {
   ARENA_HEIGHT,
   ARENA_WALLS,
@@ -512,9 +513,9 @@ export class GameEngine {
   }
 
   public resize(force = false): void {
-    const rect = this.canvas.parentElement?.getBoundingClientRect();
-    const w = Math.max(320, Math.round(rect?.width || window.innerWidth));
-    const h = Math.max(320, Math.round(rect?.height || window.innerHeight));
+    const { width: rawW, height: rawH, rotated } = getLogicalViewport();
+    const w = Math.max(320, Math.round(rawW));
+    const h = Math.max(320, Math.round(rawH));
     const dpr = this.computeTargetDpr();
     if (!force && w === this.viewWidth && h === this.viewHeight && dpr === this.currentDpr) {
       return;
@@ -529,17 +530,21 @@ export class GameEngine {
     this.viewWidth = w;
     this.viewHeight = h;
 
-    // Measure CSS safe-area insets only when viewport dimensions actually change
+    // Measure CSS safe-area insets mapped to logical (possibly rotated) axes
     const probe = document.createElement('div');
     probe.style.cssText =
-      'position:fixed;left:env(safe-area-inset-left);top:env(safe-area-inset-top);width:0;height:0;visibility:hidden;pointer-events:none;';
+      'position:fixed;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none;';
     document.body.appendChild(probe);
     const pRect = probe.getBoundingClientRect();
-    this.safeLeft = Math.max(0, Math.round(pRect.left));
-    this.safeTop = Math.max(0, Math.round(pRect.top));
+    const physSafeLeft = Math.max(0, Math.round(pRect.left));
+    const physSafeTop = Math.max(0, Math.round(pRect.top));
+    const physSafeRight = Math.max(0, Math.round(window.innerWidth - pRect.right));
     probe.remove();
 
-    // Dynamic cross-platform camera scaling across portrait phones, landscape phones, tablets & desktop
+    this.safeLeft = rotated ? physSafeTop : physSafeLeft;
+    this.safeTop = rotated ? physSafeRight : physSafeTop;
+
+    // Dynamic cross-platform camera scaling across portrait-rotated, landscape phones, tablets & desktop
     if (w >= h) {
       const targetWorldW = w < 900 ? 1160 : w < 1200 ? 1260 : 1360;
       const targetWorldH = w < 900 ? 540 : w < 1200 ? 640 : 740;
@@ -878,9 +883,10 @@ export class GameEngine {
   };
 
   private onMouseMove = (e: MouseEvent) => {
-    const rect = this.canvas.getBoundingClientRect();
-    this.mouseScreenX = e.clientX - rect.left;
-    this.mouseScreenY = e.clientY - rect.top;
+    const p = toLogical(e.clientX, e.clientY);
+    const rect = getLogicalRect(this.canvas);
+    this.mouseScreenX = p.x - rect.left;
+    this.mouseScreenY = p.y - rect.top;
     this.mouseActive = true;
   };
 

@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Bomb, Crosshair, RefreshCw, Repeat, Wind } from 'lucide-react';
 import { WEAPONS } from '../game/constants';
 import { WeaponId } from '../game/types';
+import { getLogicalRect, toLogical } from '../game/viewport';
 
 interface TouchControlsProps {
+  rotated?: boolean;
   weapon: WeaponId;
   unlockedWeapons: WeaponId[];
   mag: number;
@@ -28,25 +30,9 @@ interface TouchControlsProps {
 const STICK_RADIUS = 42;
 const FIRE_DRAG_RADIUS = 60;
 
-const SAFE_L = 'env(safe-area-inset-left, 0px)';
-const SAFE_R = 'env(safe-area-inset-right, 0px)';
-const SAFE_B = 'env(safe-area-inset-bottom, 0px)';
-
-/** Tracks phone rotation so the layout can switch between portrait and landscape. */
-function useIsLandscape(): boolean {
-  const read = () => typeof window !== 'undefined' && window.innerWidth > window.innerHeight;
-  const [landscape, setLandscape] = useState(read);
-  useEffect(() => {
-    const update = () => setLandscape(read());
-    window.addEventListener('resize', update);
-    window.addEventListener('orientationchange', update);
-    return () => {
-      window.removeEventListener('resize', update);
-      window.removeEventListener('orientationchange', update);
-    };
-  }, []);
-  return landscape;
-}
+const SAFE_L = 'var(--safe-left, 0px)';
+const SAFE_R = 'var(--safe-right, 0px)';
+const SAFE_B = 'var(--safe-bottom, 0px)';
 
 /**
  * Control layout per orientation.
@@ -91,6 +77,7 @@ const getLayout = (landscape: boolean) =>
       };
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
+  rotated = false,
   weapon,
   unlockedWeapons,
   mag,
@@ -111,8 +98,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onGrenade,
   onSwapWeapon,
 }) => {
-  const landscape = useIsLandscape();
-  const layout = getLayout(landscape);
+  // Logical screen is always landscape when auto-rotated or natively landscape.
+  const layout = getLayout(true);
 
   const moveZoneRef = useRef<HTMLDivElement | null>(null);
   const moveOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -164,10 +151,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (movePointerId.current !== null || !moveZoneRef.current) return;
     movePointerId.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = moveZoneRef.current.getBoundingClientRect();
+    const rect = getLogicalRect(moveZoneRef.current, rotated);
+    const p = toLogical(e.clientX, e.clientY, rotated);
     const pad = 48;
-    const localX = Math.max(pad, Math.min(rect.width - pad, e.clientX - rect.left));
-    const localY = Math.max(pad, Math.min(rect.height - pad, e.clientY - rect.top));
+    const localX = Math.max(pad, Math.min(rect.width - pad, p.x - rect.left));
+    const localY = Math.max(pad, Math.min(rect.height - pad, p.y - rect.top));
     moveOriginRef.current = { x: rect.left + localX, y: rect.top + localY };
     setMoveStick({ active: true, baseX: localX, baseY: localY, knobX: 0, knobY: 0 });
     onMove(0, 0);
@@ -175,11 +163,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const onMoveMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (movePointerId.current !== e.pointerId || !moveOriginRef.current) return;
+    const p = toLogical(e.clientX, e.clientY, rotated);
     const { dx, dy, nx, ny } = clampVector(
       moveOriginRef.current.x,
       moveOriginRef.current.y,
-      e.clientX,
-      e.clientY,
+      p.x,
+      p.y,
       STICK_RADIUS
     );
     setMoveStick((prev) => ({ ...prev, knobX: dx, knobY: dy }));
@@ -203,7 +192,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     fireStartRef.current = performance.now();
     e.currentTarget.setPointerCapture(e.pointerId);
     const rect = e.currentTarget.getBoundingClientRect();
-    fireCenterRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    fireCenterRef.current = toLogical(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+      rotated
+    );
     fireAimingRef.current = false;
     setFireActive(true);
     onFireChange(true);
@@ -211,11 +204,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const onFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (firePointerId.current !== e.pointerId || !fireCenterRef.current) return;
+    const p = toLogical(e.clientX, e.clientY, rotated);
     const { dx, dy, nx, ny, rawDist } = clampVector(
       fireCenterRef.current.x,
       fireCenterRef.current.y,
-      e.clientX,
-      e.clientY,
+      p.x,
+      p.y,
       FIRE_DRAG_RADIUS
     );
     if (rawDist > 12) {
