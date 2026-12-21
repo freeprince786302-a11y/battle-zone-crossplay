@@ -1,24 +1,53 @@
 import { useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { LobbyScreen } from './components/LobbyScreen';
+import { ProfileModal } from './components/ProfileModal';
 import { TouchControls } from './components/TouchControls';
-import { VictoryScreen } from './components/VictoryScreen';
+import { MatchRewardsBanner, VictoryScreen } from './components/VictoryScreen';
 import { gameAudio } from './game/audio';
-import { BASE_WEAPON_ORDER, DASH_COOLDOWN, GRENADE_COOLDOWN, WEAPONS } from './game/constants';
+import {
+  BASE_WEAPON_ORDER,
+  DASH_COOLDOWN,
+  GRENADE_COOLDOWN,
+  HEROES,
+  WEAPONS,
+} from './game/constants';
 import { GameEngine } from './game/engine';
+import {
+  ProgressionData,
+  claimDailyQuest,
+  loadProgression,
+  recordMatchResult,
+  selectOrBuyCosmetic,
+} from './game/progression';
 import { useIsPortrait } from './game/viewport';
 import {
+  BotDifficulty,
   GamePhase,
   GraphicsQuality,
   HeroId,
   HudSnapshot,
   LobbyMember,
   MapId,
+  MatchMode,
+  MutatorId,
   NetworkRole,
   PerkId,
 } from './game/types';
 
 const QUALITY_ORDER: GraphicsQuality[] = ['low', 'medium', 'high'];
+const VALID_HEROES: HeroId[] = ['commando', 'cyborg', 'shadow', 'medic', 'pyro', 'volt'];
+const VALID_MAPS: MapId[] = ['neon', 'lava', 'space', 'cyber', 'sky'];
+const VALID_MODES: MatchMode[] = ['ffa', 'tdm', 'koth', 'last_stand', 'gun_game', 'zombie'];
+const VALID_MUTATORS: MutatorId[] = [
+  'none',
+  'random',
+  'one_shot',
+  'bouncing',
+  'double_speed',
+  'vampire_all',
+  'black_hole',
+];
 
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -66,12 +95,24 @@ async function toggleFullscreenSafe(): Promise<void> {
 const INITIAL_HUD: HudSnapshot = {
   phase: 'LOBBY',
   mapId: 'neon',
+  matchMode: 'ffa',
+  mutator: 'none',
   localId: 'local',
   roomCode: '',
   role: 'none',
   winnerId: null,
+  winnerTeam: null,
+  teamKills: [0, 0],
+  kothOwnerTeam: null,
+  kothContested: false,
+  zombieWave: 0,
+  zombiesRemaining: 0,
   matchTime: 0,
+  matchAwards: [],
+  hasReplay: false,
+  replaying: false,
   players: [],
+  localHeroId: 'commando',
   localWeapon: 'rifle',
   localUnlockedWeapons: [...BASE_WEAPON_ORDER],
   localMag: WEAPONS.rifle.magSize,
@@ -81,8 +122,12 @@ const INITIAL_HUD: HudSnapshot = {
   localReloadProgress: 0,
   localDashCooldown: 0,
   localDashMaxCooldown: DASH_COOLDOWN,
+  localAbilityCooldown: 0,
+  localAbilityMaxCooldown: HEROES.commando.abilityCooldown,
+  localUltCharge: 0,
   localGrenadeCooldown: 0,
   localGrenadeMaxCooldown: GRENADE_COOLDOWN,
+  localComebackActive: false,
   localHp: 100,
   localMaxHp: 100,
   localShield: 25,
@@ -113,6 +158,10 @@ export default function App() {
   const [roomCode, setRoomCode] = useState('');
   const [members, setMembers] = useState<LobbyMember[]>([]);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [progression, setProgression] = useState<ProgressionData>(() => loadProgression());
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [lastRewards, setLastRewards] = useState<MatchRewardsBanner | null>(null);
+
   const [showTouchHud, setShowTouchHud] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('bzm_touch_hud');
@@ -132,10 +181,8 @@ export default function App() {
   });
   const [selectedHero, setSelectedHero] = useState<HeroId>(() => {
     try {
-      const saved = localStorage.getItem('bzm_hero_id');
-      if (saved === 'commando' || saved === 'cyborg' || saved === 'shadow' || saved === 'medic') {
-        return saved;
-      }
+      const saved = localStorage.getItem('bzm_hero_id') as HeroId | null;
+      if (saved && VALID_HEROES.includes(saved)) return saved;
     } catch {
       // ignore
     }
@@ -143,14 +190,39 @@ export default function App() {
   });
   const [selectedMap, setSelectedMap] = useState<MapId>(() => {
     try {
-      const saved = localStorage.getItem('bzm_map_id');
-      if (saved === 'neon' || saved === 'lava' || saved === 'space') {
-        return saved;
-      }
+      const saved = localStorage.getItem('bzm_map_id') as MapId | null;
+      if (saved && VALID_MAPS.includes(saved)) return saved;
     } catch {
       // ignore
     }
     return 'neon';
+  });
+  const [matchMode, setMatchMode] = useState<MatchMode>(() => {
+    try {
+      const saved = localStorage.getItem('bzm_match_mode') as MatchMode | null;
+      if (saved && VALID_MODES.includes(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return 'ffa';
+  });
+  const [mutator, setMutator] = useState<MutatorId>(() => {
+    try {
+      const saved = localStorage.getItem('bzm_mutator') as MutatorId | null;
+      if (saved && VALID_MUTATORS.includes(saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return 'none';
+  });
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>(() => {
+    try {
+      const saved = localStorage.getItem('bzm_bot_diff');
+      if (saved === 'easy' || saved === 'normal' || saved === 'hard') return saved;
+    } catch {
+      // ignore
+    }
+    return 'normal';
   });
   const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
     detectDefaultGraphicsQuality()
@@ -168,20 +240,57 @@ export default function App() {
         setHud(snap);
         setPhase(snap.phase);
       },
-      onLobbyUpdate: (nextMembers, nextPhase, nextCode, nextRole, nextMapId) => {
+      onLobbyUpdate: (
+        nextMembers,
+        nextPhase,
+        nextCode,
+        nextRole,
+        nextMapId,
+        nextMatchMode,
+        nextMutator
+      ) => {
         setMembers(nextMembers);
         setPhase(nextPhase);
         setRoomCode(nextCode);
         setRole(nextRole);
         setSelectedMap(nextMapId);
+        setMatchMode(nextMatchMode);
+        setMutator(nextMutator);
       },
       onConnectionStatus: (status, err) => {
         setConnectionStatus(status);
         setConnectionError(err || null);
       },
+      onMatchEnd: (summary) => {
+        const res = recordMatchResult({
+          won: summary.won,
+          kills: summary.kills,
+          deaths: summary.deaths,
+          damage: summary.damageDealt,
+          bestStreak: summary.bestStreak,
+          heroId: summary.heroId,
+          mode: summary.mode,
+          zombieWave: summary.zombieWave,
+          railgunKills: summary.isRailgunKills,
+        });
+        setProgression(res.data);
+        setLastRewards({
+          earnedXp: res.earnedXp,
+          earnedCoins: res.earnedCoins,
+          leveledUp: res.leveledUp,
+          newAchievements: res.newAchievements,
+          winStreak: res.data.winStreak,
+        });
+      },
     });
     engineRef.current = engine;
     engine.setGraphicsQuality(graphicsQuality);
+    engine.setBotDifficulty(botDifficulty);
+    engine.setCosmetics(
+      progression.selectedSkin,
+      progression.selectedTrail,
+      progression.selectedKillEffect
+    );
     engine.start();
 
     let settleTimer: number | undefined;
@@ -204,6 +313,14 @@ export default function App() {
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setCosmetics(
+      progression.selectedSkin,
+      progression.selectedTrail,
+      progression.selectedKillEffect
+    );
+  }, [progression.selectedSkin, progression.selectedTrail, progression.selectedKillEffect]);
 
   useEffect(() => {
     engineRef.current?.resize(true);
@@ -308,6 +425,44 @@ export default function App() {
     }
   };
 
+  const handleMatchModeChange = (next: MatchMode) => {
+    setMatchMode(next);
+    engineRef.current?.setMatchMode(next);
+    try {
+      localStorage.setItem('bzm_match_mode', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleMutatorChange = (next: MutatorId) => {
+    setMutator(next);
+    engineRef.current?.setMutator(next);
+    try {
+      localStorage.setItem('bzm_mutator', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleBotDifficultyChange = (next: BotDifficulty) => {
+    setBotDifficulty(next);
+    engineRef.current?.setBotDifficulty(next);
+    try {
+      localStorage.setItem('bzm_bot_diff', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClaimQuest = (questId: string) => {
+    setProgression(claimDailyQuest(questId));
+  };
+
+  const handleCosmeticAction = (kind: 'skin' | 'trail' | 'killEffect', id: string) => {
+    setProgression(selectOrBuyCosmetic(kind, id));
+  };
+
   const handleToggleMute = () => {
     gameAudio.unlock();
     setMuted(gameAudio.toggleMute());
@@ -315,24 +470,38 @@ export default function App() {
 
   const handleCreateRoom = () => {
     setConnectionError(null);
-    engineRef.current?.createRoom(playerName, selectedHero, selectedMap);
+    setLastRewards(null);
+    const safeMode = matchMode === 'zombie' ? 'ffa' : matchMode;
+    if (safeMode !== matchMode) setMatchMode(safeMode);
+    void engineRef.current?.createRoom(playerName, selectedHero, selectedMap, safeMode, mutator);
   };
 
   const handleJoinRoom = (code: string) => {
     setConnectionError(null);
-    engineRef.current?.joinRoom(code, playerName, selectedHero);
+    setLastRewards(null);
+    void engineRef.current?.joinRoom(code, playerName, selectedHero);
   };
 
   const handlePractice = () => {
     setConnectionError(null);
-    engineRef.current?.startPracticeMatch(playerName, selectedHero, selectedMap);
+    setLastRewards(null);
+    engineRef.current?.startPracticeMatch(
+      playerName,
+      selectedHero,
+      selectedMap,
+      matchMode,
+      mutator,
+      botDifficulty
+    );
   };
 
   const handleStartMatch = () => {
+    setLastRewards(null);
     engineRef.current?.startHostMatch();
   };
 
   const handlePlayAgain = () => {
+    setLastRewards(null);
     engineRef.current?.playAgain();
   };
 
@@ -343,8 +512,13 @@ export default function App() {
   const handleLeave = () => {
     setConnectionError(null);
     setConnectionStatus('idle');
+    setLastRewards(null);
     engineRef.current?.leaveToLobby();
   };
+
+  const hasClaimableQuest = progression.dailyQuests.some(
+    (q) => !q.claimed && q.progress >= q.target
+  );
 
   return (
     <div
@@ -368,6 +542,12 @@ export default function App() {
             playerName={playerName}
             selectedHero={selectedHero}
             selectedMap={selectedMap}
+            matchMode={matchMode}
+            mutator={mutator}
+            botDifficulty={botDifficulty}
+            accountLevel={progression.level}
+            coins={progression.coins}
+            hasClaimableQuest={hasClaimableQuest}
             connectionStatus={connectionStatus}
             connectionError={connectionError}
             muted={muted}
@@ -378,9 +558,13 @@ export default function App() {
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
             onRequestFullscreen={() => void toggleFullscreenSafe()}
+            onOpenProfile={() => setProfileOpen(true)}
             onNameChange={handleNameChange}
             onHeroSelect={handleHeroSelect}
             onMapSelect={handleMapSelect}
+            onMatchModeChange={handleMatchModeChange}
+            onMutatorChange={handleMutatorChange}
+            onBotDifficultyChange={handleBotDifficultyChange}
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onStartMatch={handleStartMatch}
@@ -388,6 +572,16 @@ export default function App() {
             onLeaveRoom={handleLeave}
           />
         </div>
+      )}
+
+      {/* Profile, Loadout Shop, Daily Quests & Achievements Modal */}
+      {profileOpen && (phase === 'LOBBY' || phase === 'STAGING') && (
+        <ProfileModal
+          progression={progression}
+          onClose={() => setProfileOpen(false)}
+          onClaimQuest={handleClaimQuest}
+          onCosmeticAction={handleCosmeticAction}
+        />
       )}
 
       {/* Active Match HUD + Automatic Dual Controls (PC + optional/auto Touch HUD) */}
@@ -405,10 +599,12 @@ export default function App() {
             onLeave={handleLeave}
             onSelectPerk={handleSelectPerk}
             onEmote={(emote) => engineRef.current?.triggerEmote(emote)}
+            onStopReplay={() => engineRef.current?.stopReplay()}
           />
-          {showTouchHud && (
+          {showTouchHud && !hud.replaying && (
             <TouchControls
               rotated={isPortrait}
+              heroId={hud.localHeroId}
               weapon={hud.localWeapon}
               unlockedWeapons={hud.localUnlockedWeapons}
               mag={hud.localMag}
@@ -418,6 +614,9 @@ export default function App() {
               reloadProgress={hud.localReloadProgress}
               dashCooldown={hud.localDashCooldown}
               dashMaxCooldown={hud.localDashMaxCooldown}
+              abilityCooldown={hud.localAbilityCooldown}
+              abilityMaxCooldown={hud.localAbilityMaxCooldown}
+              ultCharge={hud.localUltCharge}
               grenadeCooldown={hud.localGrenadeCooldown}
               grenadeMaxCooldown={hud.localGrenadeMaxCooldown}
               onMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
@@ -427,6 +626,8 @@ export default function App() {
               onFireChange={(firing) => engineRef.current?.setTouchFiring(firing)}
               onTapShot={() => engineRef.current?.triggerTapShot()}
               onDash={() => engineRef.current?.triggerDash()}
+              onAbility={() => engineRef.current?.triggerAbility()}
+              onUlt={() => engineRef.current?.triggerUlt()}
               onReload={() => engineRef.current?.triggerReload()}
               onGrenade={() => engineRef.current?.triggerGrenade()}
               onSwapWeapon={() => engineRef.current?.swapWeapon()}
@@ -436,13 +637,35 @@ export default function App() {
       )}
 
       {/* Match Victory / Defeat Overlay */}
-      {phase === 'GAME_OVER' && (
+      {phase === 'GAME_OVER' && !hud.replaying && (
         <VictoryScreen
           hud={hud}
           rotated={isPortrait}
+          rewards={lastRewards}
           onPlayAgain={handlePlayAgain}
+          onWatchReplay={() => engineRef.current?.startReplay()}
           onBackToLobby={handleLeave}
         />
+      )}
+
+      {/* Kill Cam Replay Controls when replaying from VictoryScreen */}
+      {phase === 'GAME_OVER' && hud.replaying && (
+        <div
+          className="pointer-events-auto fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          data-ui-control="true"
+        >
+          <span className="flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-cyan-300">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
+            KILL CAM REPLAY
+          </span>
+          <button
+            type="button"
+            onClick={() => engineRef.current?.stopReplay()}
+            className="flex h-7 items-center rounded-full bg-slate-800 px-3 text-[11px] font-bold text-white hover:bg-slate-700 active:scale-95"
+          >
+            Exit
+          </button>
+        </div>
       )}
     </div>
   );

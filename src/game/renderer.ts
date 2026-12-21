@@ -9,8 +9,10 @@ import {
   SPAWN_POINTS,
   WEAPONS,
 } from './constants';
+import { HERO_SKINS } from './progression';
 import {
   ActiveChaosEvent,
+  ActiveMutatorId,
   BeamEffect,
   BoostPad,
   DangerZoneState,
@@ -19,15 +21,20 @@ import {
   GraphicsQuality,
   GrenadeEntity,
   HealthPod,
+  KothZoneState,
   LavaPool,
   MapId,
+  MatchMode,
   MeteorTelegraph,
+  MovingWallState,
   Particle,
   Pickup,
   PlayerState,
   Projectile,
+  ShieldDome,
   SupplyCrate,
   SupplyDropTelegraph,
+  TeleporterPad,
   WallRect,
 } from './types';
 
@@ -74,6 +81,8 @@ function drawRoundedRectPath(
 
 export interface RenderState {
   mapId: MapId;
+  matchMode: MatchMode;
+  activeMutator: ActiveMutatorId;
   quality: GraphicsQuality;
   players: PlayerState[];
   localId: string;
@@ -84,6 +93,11 @@ export interface RenderState {
   crates: SupplyCrate[];
   lavaPools: LavaPool[];
   boostPads: BoostPad[];
+  teleporters: TeleporterPad[];
+  movingWalls: MovingWallState[];
+  domes: ShieldDome[];
+  kothZone: KothZoneState | null;
+  zombieWave: number;
   meteors: MeteorTelegraph[];
   supplyDrops: SupplyDropTelegraph[];
   activeChaos: ActiveChaosEvent | null;
@@ -104,6 +118,7 @@ export interface RenderState {
   dirDamage: DirectionalDamage[];
   safeLeft?: number;
   safeTop?: number;
+  replaying?: boolean;
 }
 
 export class ArenaRenderer {
@@ -215,6 +230,10 @@ export class ArenaRenderer {
       this.paintLavaFloor(ctx);
     } else if (mapId === 'space') {
       this.paintSpaceFloor(ctx);
+    } else if (mapId === 'cyber') {
+      this.paintCyberFloor(ctx);
+    } else if (mapId === 'sky') {
+      this.paintSkyFloor(ctx);
     } else {
       this.paintNeonFloor(ctx);
     }
@@ -476,6 +495,116 @@ export class ArenaRenderer {
     );
   }
 
+  private paintCyberFloor(ctx: CanvasRenderingContext2D): void {
+    const baseGrad = ctx.createRadialGradient(
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      80,
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      ARENA_WIDTH * 0.68
+    );
+    baseGrad.addColorStop(0, '#1e132d');
+    baseGrad.addColorStop(0.58, '#140e23');
+    baseGrad.addColorStop(1, '#090614');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+    // Recessed circuit walkways and glowing magenta/cyan bus lanes
+    ctx.fillStyle = 'rgba(236, 72, 153, 0.045)';
+    ctx.fillRect(120, 120, ARENA_WIDTH - 240, 84);
+    ctx.fillRect(120, ARENA_HEIGHT - 204, ARENA_WIDTH - 240, 84);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.04)';
+    ctx.fillRect(ARENA_WIDTH / 2 - 48, 120, 96, ARENA_HEIGHT - 240);
+
+    // Subtle PCB trace lines baked once
+    const rand = mulberry32(6073);
+    ctx.lineWidth = 1.5;
+    for (let i = 0; i < 36; i++) {
+      const sx = Math.floor(rand() * (ARENA_WIDTH / 70)) * 70 + 35;
+      const sy = Math.floor(rand() * (ARENA_HEIGHT / 70)) * 70 + 35;
+      const len = (1 + Math.floor(rand() * 3)) * 70;
+      const horiz = rand() > 0.5;
+      ctx.strokeStyle =
+        i % 3 === 0 ? 'rgba(236, 72, 153, 0.14)' : 'rgba(34, 211, 238, 0.1)';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      if (horiz) ctx.lineTo(Math.min(ARENA_WIDTH - 35, sx + len), sy);
+      else ctx.lineTo(sx, Math.min(ARENA_HEIGHT - 35, sy + len));
+      ctx.stroke();
+
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(236, 72, 153, 0.22)' : 'rgba(34, 211, 238, 0.18)';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    this.paintFloorNoiseAndGrid(
+      ctx,
+      'rgba(236, 72, 153, 0.075)',
+      'rgba(244, 114, 182, 0.17)',
+      '#ec4899',
+      'cyber'
+    );
+  }
+
+  private paintSkyFloor(ctx: CanvasRenderingContext2D): void {
+    const baseGrad = ctx.createRadialGradient(
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      90,
+      ARENA_WIDTH / 2,
+      ARENA_HEIGHT / 2,
+      ARENA_WIDTH * 0.68
+    );
+    baseGrad.addColorStop(0, '#162c44');
+    baseGrad.addColorStop(0.58, '#0f2034');
+    baseGrad.addColorStop(1, '#081221');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+    // High-altitude cloud-deck skylight bands & brushed steel runway strips
+    ctx.fillStyle = 'rgba(186, 230, 253, 0.045)';
+    ctx.fillRect(140, 140, ARENA_WIDTH - 280, 110);
+    ctx.fillRect(140, ARENA_HEIGHT - 250, ARENA_WIDTH - 280, 110);
+
+    // Soft wind-streaked deck sheen
+    const sheen = ctx.createLinearGradient(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+    sheen.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
+    sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.02)');
+    sheen.addColorStop(1, 'rgba(14, 165, 233, 0.06)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, ARENA_WIDTH, ARENA_HEIGHT);
+
+    // Subtle chevron launch markings pointing toward center
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.14)';
+    ctx.lineWidth = 2;
+    const midY = ARENA_HEIGHT / 2;
+    for (let i = 0; i < 4; i++) {
+      const lx = 190 + i * 38;
+      ctx.beginPath();
+      ctx.moveTo(lx - 12, midY - 22);
+      ctx.lineTo(lx, midY);
+      ctx.lineTo(lx - 12, midY + 22);
+      ctx.stroke();
+
+      const rx = ARENA_WIDTH - 190 - i * 38;
+      ctx.beginPath();
+      ctx.moveTo(rx + 12, midY - 22);
+      ctx.lineTo(rx, midY);
+      ctx.lineTo(rx + 12, midY + 22);
+      ctx.stroke();
+    }
+
+    this.paintFloorNoiseAndGrid(
+      ctx,
+      'rgba(56, 189, 248, 0.08)',
+      'rgba(186, 230, 253, 0.18)',
+      '#38bdf8',
+      'sky'
+    );
+  }
+
   private paintFloorNoiseAndGrid(
     ctx: CanvasRenderingContext2D,
     gridColor: string,
@@ -483,7 +612,16 @@ export class ArenaRenderer {
     rimColor: string,
     mapId: MapId = 'neon'
   ): void {
-    const seed = mapId === 'lava' ? 4242 : mapId === 'space' ? 8831 : 1337;
+    const seed =
+      mapId === 'lava'
+        ? 4242
+        : mapId === 'space'
+          ? 8831
+          : mapId === 'cyber'
+            ? 6073
+            : mapId === 'sky'
+              ? 9157
+              : 1337;
     const rand = mulberry32(seed);
     const tile = 70;
     const cols = Math.ceil(ARENA_WIDTH / tile);
@@ -1356,7 +1494,16 @@ export class ArenaRenderer {
     const isLow = q === 'low';
     const useBlur = q === 'high';
 
-    ctx.fillStyle = state.mapId === 'lava' ? '#0e0707' : state.mapId === 'space' ? '#070a18' : '#050a14';
+    ctx.fillStyle =
+      state.mapId === 'lava'
+        ? '#0e0707'
+        : state.mapId === 'space'
+          ? '#070a18'
+          : state.mapId === 'cyber'
+            ? '#07050f'
+            : state.mapId === 'sky'
+              ? '#070f1d'
+              : '#050a14';
     ctx.fillRect(0, 0, width, height);
 
     ctx.save();
@@ -1377,16 +1524,29 @@ export class ArenaRenderer {
       if (state.autoAimTargetId && p.id === state.autoAimTargetId && p.alive) autoAimTarget = p;
     }
 
-    // Map-specific hazards: Lava Pools & Space Station Boost Pads
+    // King of the Hill glowing control zone
+    if (state.kothZone) {
+      this.drawKothZone(ctx, state.kothZone, state.time, useBlur);
+    }
+
+    // Map-specific hazards: Lava Pools, Boost/Jump Pads, Cyber Teleporters
     for (let i = 0; i < state.lavaPools.length; i++) {
       this.drawLavaPool(ctx, state.lavaPools[i], state.time, useBlur, isLow);
     }
     for (let i = 0; i < state.boostPads.length; i++) {
       this.drawBoostPad(ctx, state.boostPads[i], state.time, isLow);
     }
+    for (let i = 0; i < state.teleporters.length; i++) {
+      this.drawTeleporter(ctx, state.teleporters[i], state.time, useBlur);
+    }
 
     for (let i = 0; i < HEALTH_PODS.length; i++) {
       this.drawHealthPod(ctx, HEALTH_PODS[i], state.time, q);
+    }
+
+    // Shield Domes & Heal Fields
+    for (let i = 0; i < state.domes.length; i++) {
+      this.drawShieldDome(ctx, state.domes[i], state.time, useBlur);
     }
 
     // Supply Drop Beacons
@@ -1419,9 +1579,21 @@ export class ArenaRenderer {
     }
 
     const overdriveActive = state.activeChaos?.type === 'OVERDRIVE';
+    const cloakStorm = state.activeChaos?.type === 'INVISIBLE';
     for (let i = 0; i < players.length; i++) {
       const p = players[i];
-      if (p.alive) this.drawPlayer(ctx, p, p.id === state.localId, state.time, overdriveActive, q);
+      if (p.alive) {
+        this.drawPlayer(
+          ctx,
+          p,
+          p.id === state.localId,
+          state.time,
+          overdriveActive,
+          cloakStorm,
+          state.matchMode,
+          q
+        );
+      }
     }
 
     for (let i = 0; i < state.crates.length; i++) {
@@ -1432,6 +1604,11 @@ export class ArenaRenderer {
     // Pre-rendered static metal walls in one drawImage call
     const wallCache = this.getMetalWallCache(state.mapId);
     if (wallCache) ctx.drawImage(wallCache, 0, 0);
+
+    // Moving cyber walls
+    for (let i = 0; i < state.movingWalls.length; i++) {
+      this.drawMovingWall(ctx, state.movingWalls[i], state.time, useBlur);
+    }
 
     // Only energy walls animate per-frame
     for (let i = 0; i < ARENA_WALLS.length; i++) {
@@ -1475,6 +1652,14 @@ export class ArenaRenderer {
     }
 
     ctx.restore();
+
+    if (state.replaying) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(244, 63, 94, 0.55)';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, width - 8, height - 8);
+      ctx.restore();
+    }
 
     // Screen-center subtle Hit-Marker flash
     if (state.hitMarkerTimer > 0) {
@@ -1613,8 +1798,8 @@ export class ArenaRenderer {
     ctx.translate(cx, cy);
     ctx.rotate(angle);
 
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.strokeStyle = '#a78bfa';
+    ctx.fillStyle = pad.isJump ? 'rgba(14, 116, 144, 0.45)' : 'rgba(15, 23, 42, 0.85)';
+    ctx.strokeStyle = pad.isJump ? '#38bdf8' : '#a78bfa';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.roundRect(-len / 2, -thick / 2, len, thick, 8);
@@ -1629,7 +1814,7 @@ export class ArenaRenderer {
     }
 
     const offset = isLow ? 14 : (time * 65) % 28;
-    ctx.strokeStyle = '#67e8f9';
+    ctx.strokeStyle = pad.isJump ? '#fde047' : '#67e8f9';
     ctx.lineWidth = 3.5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -1642,6 +1827,144 @@ export class ArenaRenderer {
     }
 
     if (!isLow) ctx.restore();
+    ctx.restore();
+  }
+
+  private drawKothZone(
+    ctx: CanvasRenderingContext2D,
+    kz: KothZoneState,
+    time: number,
+    useBlur: boolean
+  ): void {
+    const color = kz.contested
+      ? '#fb923c'
+      : kz.ownerTeam === 0
+        ? '#22d3ee'
+        : kz.ownerTeam === 1
+          ? '#fb7185'
+          : '#facc15';
+    ctx.save();
+    ctx.translate(kz.x, kz.y);
+    const pulse = 1 + Math.sin(time * 4) * 0.035;
+    ctx.fillStyle = `${color}22`;
+    ctx.beginPath();
+    ctx.arc(0, 0, kz.radius * pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (useBlur) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 16;
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3.5;
+    ctx.setLineDash([16, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, kz.radius, time * 0.45, time * 0.45 + Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = `${color}cc`;
+    ctx.font = '700 13px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(kz.contested ? 'CONTESTED' : 'HILL ZONE', 0, -kz.radius + 20);
+    ctx.restore();
+  }
+
+  private drawTeleporter(
+    ctx: CanvasRenderingContext2D,
+    tp: TeleporterPad,
+    time: number,
+    useBlur: boolean
+  ): void {
+    ctx.save();
+    ctx.translate(tp.x, tp.y);
+    if (useBlur) {
+      ctx.shadowColor = tp.color;
+      ctx.shadowBlur = 14;
+    }
+    ctx.fillStyle = `${tp.color}28`;
+    ctx.beginPath();
+    ctx.arc(0, 0, tp.radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = tp.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, tp.radius, time * 2.5, time * 2.5 + Math.PI * 1.45);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, tp.radius * 0.56, -time * 3.2, -time * 3.2 + Math.PI * 1.2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawMovingWall(
+    ctx: CanvasRenderingContext2D,
+    mw: MovingWallState,
+    time: number,
+    useBlur: boolean
+  ): void {
+    ctx.save();
+    if (useBlur) {
+      ctx.shadowColor = mw.color;
+      ctx.shadowBlur = 12;
+    }
+    ctx.fillStyle = '#1e1b33';
+    ctx.strokeStyle = mw.color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(mw.x, mw.y, mw.w, mw.h, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    const pulse = 0.55 + Math.sin(time * 5) * 0.3;
+    ctx.fillStyle = mw.color;
+    ctx.globalAlpha = pulse;
+    ctx.fillRect(mw.x + 8, mw.y + mw.h / 2 - 2, mw.w - 16, 4);
+    ctx.restore();
+  }
+
+  private drawShieldDome(
+    ctx: CanvasRenderingContext2D,
+    d: ShieldDome,
+    time: number,
+    useBlur: boolean
+  ): void {
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    const fade = Math.min(1, d.life / 0.8);
+    ctx.globalAlpha = fade;
+    if (d.isHealField) {
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.14)';
+      ctx.beginPath();
+      ctx.arc(0, 0, d.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([12, 8]);
+      ctx.beginPath();
+      ctx.arc(0, 0, d.radius, time * 0.9, time * 0.9 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      ctx.fillStyle = `${d.color}1e`;
+      ctx.beginPath();
+      ctx.arc(0, 0, d.radius, 0, Math.PI * 2);
+      ctx.fill();
+      if (useBlur) {
+        ctx.shadowColor = d.color;
+        ctx.shadowBlur = 12;
+      }
+      ctx.strokeStyle = d.color;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, d.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -2111,11 +2434,25 @@ export class ArenaRenderer {
     isLocal: boolean,
     time: number,
     overdriveActive: boolean,
+    cloakStorm: boolean,
+    matchMode: MatchMode,
     quality: GraphicsQuality
   ): void {
     const isLow = quality === 'low';
     const useBlur = quality === 'high';
     const hero = HEROES[p.heroId];
+    const skin =
+      p.skinId && p.skinId !== 'default'
+        ? HERO_SKINS.find((s) => s.id === p.skinId) || null
+        : null;
+    const bodyColor = p.isZombie
+      ? p.zombieKind === 'brute'
+        ? '#65a30d'
+        : p.zombieKind === 'sprinter'
+          ? '#a3e635'
+          : '#84cc16'
+      : skin?.color || hero.color;
+    const tintColor = p.isZombie ? '#1a2e05' : skin?.secondary || hero.darkTint;
     const weapon = WEAPONS[p.weapon];
     const speed = Math.hypot(p.vx, p.vy);
     const moving = speed > 20;
@@ -2123,11 +2460,32 @@ export class ArenaRenderer {
 
     ctx.save();
     ctx.translate(p.x, p.y);
+    if (!p.isZombie && (p.cloakTimer > 0 || cloakStorm)) {
+      ctx.globalAlpha = isLocal ? 0.55 : 0.22;
+    }
 
     ctx.fillStyle = 'rgba(2, 6, 23, 0.55)';
     ctx.beginPath();
     ctx.ellipse(2, 10, PLAYER_RADIUS + 1, PLAYER_RADIUS * 0.72, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // TDM team indicator ring
+    if (matchMode === 'tdm' && !p.isZombie) {
+      ctx.strokeStyle = p.team === 0 ? 'rgba(34, 211, 238, 0.85)' : 'rgba(251, 113, 133, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS + 12, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Comeback Surge glowing aura
+    if (p.comebackActive) {
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.85)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS + 15 + Math.sin(time * 10) * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Golden Overdrive aura during chaos event
     if (overdriveActive) {
@@ -2138,8 +2496,17 @@ export class ArenaRenderer {
       ctx.stroke();
     }
 
+    // Burning aura
+    if (p.burnTimer > 0) {
+      ctx.strokeStyle = 'rgba(249, 115, 22, 0.8)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS + 7 + Math.sin(time * 18) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     if (isLocal) {
-      ctx.strokeStyle = `${hero.color}66`;
+      ctx.strokeStyle = `${bodyColor}66`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(0, 0, PLAYER_RADIUS + 8, 0, Math.PI * 2);
@@ -2182,7 +2549,7 @@ export class ArenaRenderer {
     ctx.stroke();
 
     if (p.dashActiveTimer > 0 || p.boostTimer > 0) {
-      const trailColor = p.boostTimer > 0 ? '#a78bfa' : hero.color;
+      const trailColor = p.boostTimer > 0 ? '#a78bfa' : bodyColor;
       ctx.fillStyle = trailColor;
       ctx.globalAlpha = 0.55;
       ctx.beginPath();
@@ -2194,8 +2561,10 @@ export class ArenaRenderer {
       ctx.globalAlpha = 1;
     }
 
-    ctx.fillStyle = p.hitFlashTimer > 0 ? '#ffffff' : hero.darkTint;
-    ctx.strokeStyle = p.hitFlashTimer > 0 ? '#ffffff' : hero.color;
+    const scale = p.isZombie && p.zombieKind === 'brute' ? 1.25 : 1;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = p.hitFlashTimer > 0 ? '#ffffff' : tintColor;
+    ctx.strokeStyle = p.hitFlashTimer > 0 ? '#ffffff' : bodyColor;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.roundRect(-13, -18, 22, 36, 10);
@@ -2401,25 +2770,40 @@ export class ArenaRenderer {
     const t = Math.max(0, b.life / b.maxLife);
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.globalAlpha = t * 0.52;
+    ctx.lineJoin = 'round';
+    const trace = () => {
+      ctx.beginPath();
+      ctx.moveTo(b.x1, b.y1);
+      if (b.jagged) {
+        const segs = 7;
+        const dx = b.x2 - b.x1;
+        const dy = b.y2 - b.y1;
+        const len = Math.max(1, Math.hypot(dx, dy));
+        const nx = -dy / len;
+        const ny = dx / len;
+        for (let i = 1; i < segs; i++) {
+          const frac = i / segs;
+          const jitter = Math.sin(i * 19.3 + b.life * 90) * 12;
+          ctx.lineTo(b.x1 + dx * frac + nx * jitter, b.y1 + dy * frac + ny * jitter);
+        }
+      }
+      ctx.lineTo(b.x2, b.y2);
+    };
+    ctx.globalAlpha = t * 0.56;
     ctx.strokeStyle = b.glow;
     ctx.lineWidth = b.width * (useBlur ? 2.6 : 3.1) * t;
     if (useBlur) {
       ctx.shadowColor = b.glow;
       ctx.shadowBlur = 14;
     }
-    ctx.beginPath();
-    ctx.moveTo(b.x1, b.y1);
-    ctx.lineTo(b.x2, b.y2);
+    trace();
     ctx.stroke();
 
     if (useBlur) ctx.shadowBlur = 0;
     ctx.globalAlpha = t;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(2, b.width * 0.85 * t);
-    ctx.beginPath();
-    ctx.moveTo(b.x1, b.y1);
-    ctx.lineTo(b.x2, b.y2);
+    trace();
     ctx.stroke();
     ctx.restore();
   }
@@ -2439,7 +2823,15 @@ export class ArenaRenderer {
     ctx.ellipse(g.x, g.y + 4, Math.max(6, 10 - g.z * 0.08), Math.max(3, 5 - g.z * 0.04), 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (g.fuse < 0.65) {
+    if (g.isBlackHole) {
+      ctx.strokeStyle = 'rgba(168, 85, 247, 0.55)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, 110 + Math.sin(time * 8) * 8, time * 3.5, time * 3.5 + Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (g.fuse < 0.65) {
       ctx.strokeStyle = `rgba(244, 63, 94, ${0.35 + (0.65 - g.fuse) * 0.7})`;
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 8]);
@@ -2451,21 +2843,21 @@ export class ArenaRenderer {
 
     ctx.translate(g.x, g.y - g.z);
     ctx.rotate(g.rotation);
-    ctx.fillStyle = '#334155';
-    ctx.strokeStyle = blink ? '#fb7185' : '#94a3b8';
+    ctx.fillStyle = g.isBlackHole ? '#0f031c' : '#334155';
+    ctx.strokeStyle = g.isBlackHole ? '#c084fc' : blink ? '#fb7185' : '#94a3b8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, 0, 8, 0, Math.PI * 2);
+    ctx.arc(0, 0, g.isBlackHole ? 11 : 8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = blink ? '#ef4444' : '#7f1d1d';
-    if (useBlur && blink) {
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = 10;
+    ctx.fillStyle = g.isBlackHole ? '#a855f7' : blink ? '#ef4444' : '#7f1d1d';
+    if (useBlur && (blink || g.isBlackHole)) {
+      ctx.shadowColor = g.isBlackHole ? '#a855f7' : '#ef4444';
+      ctx.shadowBlur = 12;
     }
     ctx.beginPath();
-    ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+    ctx.arc(0, 0, g.isBlackHole ? 4.5 : 3.2, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -2538,15 +2930,22 @@ export class ArenaRenderer {
         ctx.arc(proj.x, proj.y, proj.radius * 0.85, 0, Math.PI * 2);
         ctx.stroke();
       }
+    } else if (proj.isFlame || proj.weapon === 'flamethrower') {
+      const t = Math.max(0, proj.life / proj.maxLife);
+      ctx.globalAlpha = 0.45 + t * 0.45;
+      ctx.fillStyle = t > 0.55 ? '#fde047' : t > 0.28 ? '#f97316' : '#dc2626';
+      ctx.beginPath();
+      ctx.arc(proj.x, proj.y, proj.radius * (1.35 - t * 0.4), 0, Math.PI * 2);
+      ctx.fill();
     } else {
       const ang = Math.atan2(proj.vy, proj.vx);
       const len = proj.weapon === 'rifle' ? 24 : 13;
       const dx = Math.cos(ang);
       const dy = Math.sin(ang);
-      ctx.strokeStyle = proj.glow;
-      ctx.lineWidth = proj.weapon === 'rifle' ? 6 : 5;
+      ctx.strokeStyle = proj.trailColor || proj.glow;
+      ctx.lineWidth = Math.max(proj.weapon === 'rifle' ? 6 : 5, proj.radius * 1.15);
       ctx.lineCap = 'round';
-      ctx.globalAlpha = 0.52;
+      ctx.globalAlpha = 0.58;
       ctx.beginPath();
       ctx.moveTo(proj.x, proj.y);
       ctx.lineTo(proj.x - dx * len, proj.y - dy * len);
@@ -2554,7 +2953,7 @@ export class ArenaRenderer {
 
       ctx.globalAlpha = 1;
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = proj.weapon === 'rifle' ? 2.8 : 2.2;
+      ctx.lineWidth = Math.max(proj.weapon === 'rifle' ? 2.8 : 2.2, proj.radius * 0.5);
       ctx.beginPath();
       ctx.moveTo(proj.x, proj.y);
       ctx.lineTo(proj.x - dx * (len * 0.65), proj.y - dy * (len * 0.65));
@@ -2583,6 +2982,11 @@ export class ArenaRenderer {
       }
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, Math.max(1.2, pt.size * t), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (pt.kind === 'fire') {
+      ctx.fillStyle = t > 0.55 ? '#fde047' : t > 0.25 ? '#f97316' : '#dc2626';
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, Math.max(1.8, pt.size * (1.3 - t * 0.35)), 0, Math.PI * 2);
       ctx.fill();
     } else if (pt.kind === 'heal') {
       ctx.fillStyle = pt.color;

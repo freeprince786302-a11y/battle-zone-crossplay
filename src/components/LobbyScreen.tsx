@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import {
   Bot,
   Check,
+  Cloud,
+  Coins,
   Copy,
+  Cpu,
   Delete,
   Flame,
   Gamepad2,
@@ -14,20 +17,27 @@ import {
   Play,
   Share2,
   Smartphone,
+  User,
   Users,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import {
   ARENA_BG_IMAGE,
+  BOT_DIFFICULTY_CONFIG,
   HEROES,
   HERO_LIST,
   MAPS,
   MAP_LIST,
+  MATCH_MODES,
+  MATCH_MODE_LIST,
   MAX_PLAYERS,
+  MUTATORS,
+  MUTATOR_LIST,
   ROOM_ALPHABET,
 } from '../game/constants';
 import {
+  BotDifficulty,
   DeviceType,
   GameMode,
   GamePhase,
@@ -35,6 +45,8 @@ import {
   HeroId,
   LobbyMember,
   MapId,
+  MatchMode,
+  MutatorId,
   NetworkRole,
 } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -53,6 +65,12 @@ interface LobbyScreenProps {
   playerName: string;
   selectedHero: HeroId;
   selectedMap: MapId;
+  matchMode: MatchMode;
+  mutator: MutatorId;
+  botDifficulty: BotDifficulty;
+  accountLevel: number;
+  coins: number;
+  hasClaimableQuest: boolean;
   connectionStatus: string;
   connectionError: string | null;
   muted: boolean;
@@ -63,9 +81,13 @@ interface LobbyScreenProps {
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
   onRequestFullscreen: () => void;
+  onOpenProfile: () => void;
   onNameChange: (name: string) => void;
   onHeroSelect: (hero: HeroId) => void;
   onMapSelect: (map: MapId) => void;
+  onMatchModeChange: (mode: MatchMode) => void;
+  onMutatorChange: (mutator: MutatorId) => void;
+  onBotDifficultyChange: (diff: BotDifficulty) => void;
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onStartMatch: () => void;
@@ -104,6 +126,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   playerName,
   selectedHero,
   selectedMap,
+  matchMode,
+  mutator,
+  botDifficulty,
+  accountLevel,
+  coins,
+  hasClaimableQuest,
   connectionStatus,
   connectionError,
   muted,
@@ -114,9 +142,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleTouchHud,
   onToggleMute,
   onRequestFullscreen,
+  onOpenProfile,
   onNameChange,
   onHeroSelect,
   onMapSelect,
+  onMatchModeChange,
+  onMutatorChange,
+  onBotDifficultyChange,
   onCreateRoom,
   onJoinRoom,
   onStartMatch,
@@ -126,6 +158,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const renderMapIcon = (id: MapId, className = 'h-3.5 w-3.5 lg:h-4 lg:w-4') => {
     if (id === 'lava') return <Flame className={className} />;
     if (id === 'space') return <Orbit className={className} />;
+    if (id === 'cyber') return <Cpu className={className} />;
+    if (id === 'sky') return <Cloud className={className} />;
     return <Grid3X3 className={className} />;
   };
 
@@ -245,6 +279,23 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             })}
           </div>
 
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            title="Profile, Shop & Quests"
+            className="relative flex h-8 items-center gap-1.5 rounded-lg bg-slate-900/78 px-2 text-[11px] font-bold text-slate-100 ring-1 ring-white/15 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 sm:h-9 sm:px-2.5 lg:h-10"
+          >
+            <User className="h-3.5 w-3.5 text-cyan-300" />
+            <span className="font-mono-num text-cyan-200">L{accountLevel}</span>
+            <span className="hidden items-center gap-0.5 font-mono-num text-amber-300 sm:inline-flex">
+              <Coins className="h-3 w-3" />
+              {coins}
+            </span>
+            {hasClaimableQuest && (
+              <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-amber-400 ring-2 ring-slate-950" />
+            )}
+          </button>
+
           <PWAInstallButton />
           <button
             type="button"
@@ -363,49 +414,91 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </span>
                 </div>
                 {role === 'host' ? (
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {MAP_LIST.map((map) => {
-                      const active = selectedMap === map.id;
-                      return (
-                        <button
-                          key={map.id}
-                          type="button"
-                          onClick={() => onMapSelect(map.id)}
-                          className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-center transition-all active:scale-95 lg:h-14 ${
-                            active
-                              ? 'bg-slate-800/95 text-white'
-                              : 'bg-slate-900/75 text-slate-400 ring-1 ring-white/10 hover:text-slate-200'
-                          }`}
-                          style={
-                            active
-                              ? {
-                                  boxShadow: `0 0 0 2px ${map.accent}, 0 0 14px -5px ${map.accent}aa`,
-                                }
-                              : undefined
-                          }
-                        >
-                          <span style={{ color: active ? map.accent : undefined }}>
-                            {renderMapIcon(map.id)}
-                          </span>
-                          <span className="text-[10px] font-bold leading-none">{map.name}</span>
-                        </button>
-                      );
-                    })}
+                  <div className="flex flex-col gap-1.5">
+                    <div className="grid grid-cols-5 gap-1">
+                      {MAP_LIST.map((map) => {
+                        const active = selectedMap === map.id;
+                        return (
+                          <button
+                            key={map.id}
+                            type="button"
+                            onClick={() => onMapSelect(map.id)}
+                            className={`flex h-11 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 text-center transition-all active:scale-95 ${
+                              active
+                                ? 'bg-slate-800/95 text-white'
+                                : 'bg-slate-900/75 text-slate-400 ring-1 ring-white/10 hover:text-slate-200'
+                            }`}
+                            style={
+                              active
+                                ? {
+                                    boxShadow: `0 0 0 2px ${map.accent}, 0 0 14px -5px ${map.accent}aa`,
+                                  }
+                                : undefined
+                            }
+                          >
+                            <span style={{ color: active ? map.accent : undefined }}>
+                              {renderMapIcon(map.id, 'h-3.5 w-3.5')}
+                            </span>
+                            <span className="truncate text-[9px] font-bold leading-none">
+                              {map.name.split(' ')[0]}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {MATCH_MODE_LIST.filter((m) => !m.soloOnly).map((m) => {
+                        const active = matchMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onMatchModeChange(m.id)}
+                            className={`flex h-7 items-center justify-center rounded-md text-[9px] font-extrabold tracking-wide transition-all ${
+                              active
+                                ? 'bg-slate-800 text-white'
+                                : 'bg-slate-900/70 text-slate-400 ring-1 ring-white/10 hover:text-slate-200'
+                            }`}
+                            style={active ? { boxShadow: `0 0 0 1.5px ${m.accent}`, color: m.accent } : undefined}
+                          >
+                            {m.shortName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <select
+                      aria-label="Match mutator"
+                      value={mutator}
+                      onChange={(e) => onMutatorChange(e.target.value as MutatorId)}
+                      className="h-8 rounded-lg bg-slate-900 px-2 text-[11px] font-semibold text-slate-200 ring-1 ring-white/10 focus:outline-none focus:ring-cyan-400"
+                    >
+                      {MUTATOR_LIST.map((mt) => (
+                        <option key={mt.id} value={mt.id}>
+                          Rule: {mt.name} — {mt.desc}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 ) : (
                   <div
-                    className="flex h-11 items-center justify-between rounded-lg bg-slate-900/85 px-3 text-xs ring-1 ring-white/10"
+                    className="flex flex-col gap-1 rounded-lg bg-slate-900/85 px-3 py-2 text-xs ring-1 ring-white/10"
                     style={{ boxShadow: `0 0 0 1px ${MAPS[selectedMap].accent}55` }}
                   >
-                    <span className="flex items-center gap-1.5 font-semibold text-white">
-                      <span style={{ color: MAPS[selectedMap].accent }}>
-                        {renderMapIcon(selectedMap)}
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 font-semibold text-white">
+                        <span style={{ color: MAPS[selectedMap].accent }}>
+                          {renderMapIcon(selectedMap)}
+                        </span>
+                        {MAPS[selectedMap].name}
                       </span>
-                      {MAPS[selectedMap].name}
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      {MAPS[selectedMap].shortDesc}
-                    </span>
+                      <span className="font-bold" style={{ color: MATCH_MODES[matchMode].accent }}>
+                        {MATCH_MODES[matchMode].name}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>{MAPS[selectedMap].shortDesc}</span>
+                      <span>Rule: {MUTATORS[mutator].name}</span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -423,7 +516,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <Users className="h-3.5 w-3.5" />
                     Players ({members.length}/{MAX_PLAYERS})
                   </span>
-                  <span>First to 10 Kills</span>
+                  <span style={{ color: MATCH_MODES[matchMode].accent }}>
+                    {MATCH_MODES[matchMode].name} · {MATCH_MODES[matchMode].targetLabel}
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {Array.from({ length: MAX_PLAYERS }).map((_, idx) => {
@@ -475,6 +570,17 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           <p className="truncate text-[11px] text-slate-400">
                             {hero.name}
                             {member.isHost ? ' · Host' : ''}
+                            {matchMode === 'tdm' ? (
+                              <span
+                                className={`ml-1.5 rounded px-1 py-0.5 text-[9px] font-extrabold ${
+                                  idx % 2 === 0
+                                    ? 'bg-cyan-500/20 text-cyan-300'
+                                    : 'bg-rose-500/20 text-rose-300'
+                                }`}
+                              >
+                                {idx % 2 === 0 ? 'CYAN' : 'ROSE'}
+                              </span>
+                            ) : null}
                           </p>
                         </div>
                       </div>
@@ -533,15 +639,16 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 />
               </div>
 
-              {/* Hero Selector 2x2 */}
+              {/* Hero Selector 3x2 */}
               <div className="flex min-h-0 flex-1 flex-col justify-center">
-                <div className="mb-1 flex items-center justify-between text-[11px]">
+                <div className="mb-1 flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-semibold text-slate-300">Hero</span>
-                  <span className="truncate text-slate-400">
-                    {HEROES[selectedHero].name} · {HEROES[selectedHero].traitLabel}
+                  <span className="truncate text-[10px] text-slate-400">
+                    <strong className="text-white">{HEROES[selectedHero].name}</strong> · E:{' '}
+                    {HEROES[selectedHero].abilityName} · F: {HEROES[selectedHero].ultName}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5 lg:gap-2.5">
+                <div className="grid grid-cols-3 gap-1.5 lg:gap-2">
                   {HERO_LIST.map((hero) => {
                     const active = selectedHero === hero.id;
                     return (
@@ -549,7 +656,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         key={hero.id}
                         type="button"
                         onClick={() => onHeroSelect(hero.id)}
-                        className={`group flex h-[54px] items-center gap-2 rounded-xl p-1.5 text-left transition-all active:scale-[0.98] lg:h-[76px] lg:gap-3 lg:p-2 ${
+                        className={`group flex h-[48px] items-center gap-1.5 rounded-xl p-1 text-left transition-all active:scale-[0.98] lg:h-[62px] lg:gap-2 lg:p-1.5 ${
                           active
                             ? 'bg-slate-800/95'
                             : 'bg-slate-900/75 ring-1 ring-white/10 hover:bg-slate-800/60'
@@ -563,7 +670,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         }
                       >
                         <div
-                          className="h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-950 lg:h-14 lg:w-14"
+                          className="h-9 w-9 shrink-0 overflow-hidden rounded-lg bg-slate-950 lg:h-11 lg:w-11"
                           style={{ boxShadow: `0 0 0 1.5px ${hero.color}99` }}
                         >
                           {!imgErrors[hero.id] ? (
@@ -584,11 +691,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-bold leading-tight text-white lg:text-sm">
+                          <p className="truncate text-[11px] font-bold leading-tight text-white lg:text-xs">
                             {hero.name}
                           </p>
                           <p
-                            className="truncate text-[10px] font-medium leading-tight"
+                            className="truncate text-[9px] font-medium leading-tight lg:text-[10px]"
                             style={{ color: hero.color }}
                           >
                             {hero.traitLabel}
@@ -600,15 +707,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                 </div>
               </div>
 
-              {/* Map Selector 3-Card Row */}
+              {/* Map Selector 5-Card Row */}
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px]">
                   <span className="font-semibold text-slate-300">Arena Map</span>
                   <span style={{ color: MAPS[selectedMap].accent }}>
-                    {MAPS[selectedMap].shortDesc}
+                    {MAPS[selectedMap].name} · {MAPS[selectedMap].shortDesc}
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 lg:gap-2">
+                <div className="grid grid-cols-5 gap-1 lg:gap-1.5">
                   {MAP_LIST.map((map) => {
                     const active = selectedMap === map.id;
                     return (
@@ -616,7 +723,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         key={map.id}
                         type="button"
                         onClick={() => onMapSelect(map.id)}
-                        className={`flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 text-center transition-all active:scale-[0.97] lg:h-[62px] lg:gap-1 ${
+                        className={`flex h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-center transition-all active:scale-[0.97] lg:h-[56px] lg:gap-1 ${
                           active
                             ? 'bg-slate-800/95 text-white'
                             : 'bg-slate-900/75 text-slate-400 ring-1 ring-white/10 hover:bg-slate-800/60 hover:text-slate-200'
@@ -630,12 +737,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         }
                       >
                         <span style={{ color: active ? map.accent : undefined }}>
-                          {renderMapIcon(map.id)}
+                          {renderMapIcon(map.id, 'h-3.5 w-3.5 lg:h-4 lg:w-4')}
                         </span>
-                        <span className="text-[10px] font-bold leading-none lg:text-xs">
-                          {map.name}
+                        <span className="truncate text-[9px] font-bold leading-none lg:text-[11px]">
+                          {map.name.split(' ')[0]}
                         </span>
-                        <span className="hidden text-[10px] leading-none opacity-80 lg:block">
+                        <span className="hidden text-[9px] leading-none opacity-80 lg:block">
                           {map.hazardLabel}
                         </span>
                       </button>
@@ -692,6 +799,71 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       </button>
                     </div>
 
+                    <div className="mt-1.5 grid grid-cols-3 gap-1">
+                      {MATCH_MODE_LIST.map((m) => {
+                        const disabled = mode === 'online' && Boolean(m.soloOnly);
+                        const active = matchMode === m.id && !disabled;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => onMatchModeChange(m.id)}
+                            title={disabled ? `${m.name} (Solo only)` : m.desc}
+                            className={`flex h-7 items-center justify-center rounded-md px-1 text-[9px] font-extrabold tracking-wide transition-all disabled:cursor-not-allowed disabled:opacity-35 lg:h-8 lg:text-[10px] ${
+                              active
+                                ? 'bg-slate-800 text-white'
+                                : 'bg-slate-900/75 text-slate-400 ring-1 ring-white/10 hover:text-slate-200'
+                            }`}
+                            style={
+                              active
+                                ? { boxShadow: `0 0 0 1.5px ${m.accent}`, color: m.accent }
+                                : undefined
+                            }
+                          >
+                            {m.shortName}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <select
+                        aria-label="Match mutator"
+                        value={mutator}
+                        onChange={(e) => onMutatorChange(e.target.value as MutatorId)}
+                        className="h-7 min-w-0 flex-1 rounded-lg bg-slate-900 px-2 text-[10px] font-semibold text-slate-200 ring-1 ring-white/10 focus:outline-none focus:ring-cyan-400 lg:h-8 lg:text-[11px]"
+                      >
+                        {MUTATOR_LIST.map((mt) => (
+                          <option key={mt.id} value={mt.id}>
+                            Rule: {mt.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {mode === 'solo' && (
+                        <div className="flex h-7 shrink-0 items-center rounded-lg bg-slate-900 p-0.5 ring-1 ring-white/10 lg:h-8">
+                          {(['easy', 'normal', 'hard'] as BotDifficulty[]).map((diff) => {
+                            const active = botDifficulty === diff;
+                            return (
+                              <button
+                                key={diff}
+                                type="button"
+                                onClick={() => onBotDifficultyChange(diff)}
+                                className={`h-full rounded px-1.5 text-[9px] font-bold transition-colors lg:text-[10px] ${
+                                  active
+                                    ? 'bg-emerald-400/25 text-emerald-200 ring-1 ring-emerald-400/50'
+                                    : 'text-slate-400 hover:text-slate-200'
+                                }`}
+                              >
+                                {BOT_DIFFICULTY_CONFIG[diff].label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
                     {connectionError && (
                       <div className="mt-2 rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-medium text-rose-200 ring-1 ring-rose-400/30">
                         {connectionError}
@@ -700,15 +872,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   </div>
 
                   {mode === 'online' ? (
-                    <div className="flex flex-1 flex-col justify-center gap-2 lg:gap-3">
-                      <p className="text-[11px] leading-snug text-slate-300 lg:text-xs">
-                        PC and Mobile players join the same 4-letter room code with device badges and fair mobile aim-assist.
+                    <div className="flex flex-1 flex-col justify-center gap-2 lg:gap-2.5">
+                      <p className="text-[10px] leading-snug text-slate-300 lg:text-[11px]">
+                        {MATCH_MODES[matchMode].name}: {MATCH_MODES[matchMode].desc} ·{' '}
+                        <span style={{ color: MUTATORS[mutator].accent }}>
+                          {MUTATORS[mutator].name}
+                        </span>
                       </p>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={onCreateRoom}
-                        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 transition-all hover:bg-cyan-300 active:scale-[0.98] disabled:opacity-60 lg:h-13 lg:text-base"
+                        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 px-4 text-sm font-bold text-slate-950 transition-all hover:bg-cyan-300 active:scale-[0.98] disabled:opacity-60 lg:h-12 lg:text-base"
                       >
                         <Users className="h-4 w-4 lg:h-5 lg:w-5" />
                         {busy && connectionStatus === 'Creating room...'
@@ -720,26 +895,29 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={() => setJoinOpen(true)}
-                        className="flex h-10 w-full items-center justify-center rounded-xl bg-slate-800 px-4 text-xs font-semibold text-white ring-1 ring-white/15 transition-all hover:bg-slate-700 active:scale-[0.98] disabled:opacity-60 lg:h-12 lg:text-sm"
+                        className="flex h-9 w-full items-center justify-center rounded-xl bg-slate-800 px-4 text-xs font-semibold text-white ring-1 ring-white/15 transition-all hover:bg-slate-700 active:scale-[0.98] disabled:opacity-60 lg:h-11 lg:text-sm"
                       >
                         Join Friend&apos;s Room
                       </button>
                     </div>
                   ) : (
-                    <div className="flex flex-1 flex-col justify-center gap-2 lg:gap-3">
-                      <div className="rounded-xl bg-slate-900/90 p-2.5 ring-1 ring-emerald-400/20 lg:p-3.5">
+                    <div className="flex flex-1 flex-col justify-center gap-2 lg:gap-2.5">
+                      <div className="rounded-xl bg-slate-900/90 p-2 ring-1 ring-emerald-400/20 lg:p-3">
                         <div className="text-[11px] font-semibold text-emerald-300 lg:text-xs">
-                          3 Smart AI Opponents
+                          {MATCH_MODES[matchMode].name} · {BOT_DIFFICULTY_CONFIG[botDifficulty].label}
                         </div>
-                        <p className="mt-0.5 text-[10px] leading-snug text-slate-300 lg:mt-1 lg:text-xs">
-                          Bots take cover, grab heavy drops, dodge hazards, throw grenades, and stay in the safe zone.
+                        <p className="mt-0.5 text-[10px] leading-snug text-slate-300 lg:text-[11px]">
+                          {MATCH_MODES[matchMode].desc}.{' '}
+                          <span style={{ color: MUTATORS[mutator].accent }}>
+                            {MUTATORS[mutator].desc}.
+                          </span>
                         </p>
                       </div>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={onPractice}
-                        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 transition-all hover:bg-emerald-300 active:scale-[0.98] lg:h-13 lg:text-base"
+                        className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 text-sm font-bold text-slate-950 transition-all hover:bg-emerald-300 active:scale-[0.98] lg:h-12 lg:text-base"
                       >
                         <Play className="h-4 w-4 fill-slate-950 lg:h-5 lg:w-5" />
                         Start Solo Match
@@ -747,8 +925,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     </div>
                   )}
 
-                  <p className="hidden text-[11px] leading-tight text-slate-400 lg:block">
-                    PC: WASD/Arrows move · Mouse aim · LMB shoot · Space dash · G grenade · R reload · Q/Wheel swap.
+                  <p className="hidden text-[10px] leading-tight text-slate-400 lg:block">
+                    PC: WASD move · LMB shoot · E ability · F ult · Space dash · G grenade · R reload · Q/1-7 swap.
                   </p>
                 </div>
               ) : (

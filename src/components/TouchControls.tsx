@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bomb, Crosshair, RefreshCw, Repeat, Wind } from 'lucide-react';
-import { WEAPONS } from '../game/constants';
+import { Bomb, Crosshair, RefreshCw, Repeat, Sparkles, Wind, Zap } from 'lucide-react';
+import { HEROES, WEAPONS } from '../game/constants';
 import { haptic } from '../game/haptics';
-import { WeaponId } from '../game/types';
+import { HeroId, WeaponId } from '../game/types';
 import { getLogicalRect, toLogical } from '../game/viewport';
 
 interface TouchControlsProps {
   rotated?: boolean;
+  heroId: HeroId;
   weapon: WeaponId;
   unlockedWeapons: WeaponId[];
   mag: number;
@@ -16,6 +17,9 @@ interface TouchControlsProps {
   reloadProgress: number;
   dashCooldown: number;
   dashMaxCooldown: number;
+  abilityCooldown: number;
+  abilityMaxCooldown: number;
+  ultCharge: number;
   grenadeCooldown: number;
   grenadeMaxCooldown: number;
   onMove: (dx: number, dy: number) => void;
@@ -23,6 +27,8 @@ interface TouchControlsProps {
   onFireChange: (firing: boolean) => void;
   onTapShot: () => void;
   onDash: () => void;
+  onAbility: () => void;
+  onUlt: () => void;
   onReload: () => void;
   onGrenade: () => void;
   onSwapWeapon: () => void;
@@ -80,6 +86,7 @@ const getLayout = (landscape: boolean) =>
 
 export const TouchControls: React.FC<TouchControlsProps> = ({
   rotated = false,
+  heroId,
   weapon,
   unlockedWeapons,
   mag,
@@ -89,6 +96,9 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   reloadProgress,
   dashCooldown,
   dashMaxCooldown,
+  abilityCooldown,
+  abilityMaxCooldown,
+  ultCharge,
   grenadeCooldown,
   grenadeMaxCooldown,
   onMove,
@@ -96,6 +106,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onFireChange,
   onTapShot,
   onDash,
+  onAbility,
+  onUlt,
   onReload,
   onGrenade,
   onSwapWeapon,
@@ -173,6 +185,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const ammoCirc = 2 * Math.PI * 47;
   const dashReady = dashCooldown <= 0.05;
   const dashPct = dashMaxCooldown > 0 ? Math.max(0, Math.min(1, dashCooldown / dashMaxCooldown)) : 0;
+  const abilityReady = abilityCooldown <= 0.05;
+  const abilityPct =
+    abilityMaxCooldown > 0 ? Math.max(0, Math.min(1, abilityCooldown / abilityMaxCooldown)) : 0;
+  const ultReady = ultCharge >= 100;
+  const ultPct = Math.max(0, Math.min(1, ultCharge / 100));
+  const heroColor = HEROES[heroId]?.color ?? '#22d3ee';
   const grenadeReady = grenadeCooldown <= 0.05;
   const grenadePct =
     grenadeMaxCooldown > 0 ? Math.max(0, Math.min(1, grenadeCooldown / grenadeMaxCooldown)) : 0;
@@ -413,11 +431,89 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         )}
       </div>
 
-      {/* Compact action cluster: weapon swap, grenade, reload, dash */}
+      {/* Compact action cluster: ability, ult, weapon swap, grenade, reload, dash */}
       <div
         className="touch-none-strict pointer-events-auto fixed grid grid-cols-2 items-center justify-items-center gap-1.5"
         style={layout.cluster}
       >
+        <button
+          type="button"
+          data-ui-control="true"
+          onPointerDown={tap(onAbility, 14)}
+          aria-label="Hero ability"
+          className={`touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md active:scale-95 ${
+            abilityReady
+              ? 'bg-slate-900/80 text-white'
+              : 'bg-slate-950/70 text-slate-500 ring-1 ring-white/15'
+          }`}
+          style={
+            abilityReady
+              ? { boxShadow: `0 0 0 2px ${heroColor}, 0 0 14px -4px ${heroColor}` }
+              : undefined
+          }
+        >
+          {!abilityReady && (
+            <svg className="pointer-events-none absolute inset-0 -rotate-90" viewBox="0 0 56 56">
+              <circle
+                cx="28"
+                cy="28"
+                r="24"
+                fill="none"
+                stroke={heroColor}
+                strokeWidth="3.5"
+                strokeDasharray={circ}
+                strokeDashoffset={circ * abilityPct}
+              />
+            </svg>
+          )}
+          {abilityReady ? (
+            <div className="flex flex-col items-center leading-none">
+              <Zap className="h-3.5 w-3.5" style={{ color: heroColor }} />
+              <span className="font-mono-num text-[7px] font-extrabold text-white">ABL</span>
+            </div>
+          ) : (
+            <span className="font-mono-num text-[11px] font-bold" style={{ color: heroColor }}>
+              {Math.ceil(abilityCooldown)}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          data-ui-control="true"
+          onPointerDown={tap(onUlt, [16, 24, 16])}
+          aria-label="Hero ultimate"
+          className={`touch-none-strict relative flex h-10 w-10 items-center justify-center rounded-full backdrop-blur-md active:scale-95 ${
+            ultReady
+              ? 'bg-amber-400/35 text-amber-100 ring-2 ring-amber-300 shadow-[0_0_18px_rgba(250,204,21,0.75)]'
+              : 'bg-slate-950/70 text-slate-400 ring-1 ring-white/15'
+          }`}
+        >
+          {!ultReady && (
+            <svg className="pointer-events-none absolute inset-0 -rotate-90" viewBox="0 0 56 56">
+              <circle
+                cx="28"
+                cy="28"
+                r="24"
+                fill="none"
+                stroke="#facc15"
+                strokeWidth="3.5"
+                strokeDasharray={circ}
+                strokeDashoffset={circ * (1 - ultPct)}
+              />
+            </svg>
+          )}
+          {ultReady ? (
+            <div className="flex flex-col items-center leading-none">
+              <Sparkles className="h-3.5 w-3.5 text-amber-200" />
+              <span className="font-mono-num text-[7px] font-extrabold text-white">ULT</span>
+            </div>
+          ) : (
+            <span className="font-mono-num text-[9px] font-bold text-amber-300">
+              {Math.floor(ultCharge)}%
+            </span>
+          )}
+        </button>
         <button
           type="button"
           data-ui-control="true"

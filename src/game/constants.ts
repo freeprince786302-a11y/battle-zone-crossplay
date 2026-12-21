@@ -1,17 +1,27 @@
 import {
+  ActiveMutatorId,
   BoostPad,
+  BotDifficulty,
+  BotPersonality,
   DangerZoneState,
   EmoteType,
   HealthPod,
   HeroId,
   HeroSpec,
+  KothZoneState,
   LavaPool,
   MapId,
   MapSpec,
+  MatchMode,
+  MatchModeSpec,
+  MovingWallState,
+  MutatorId,
+  MutatorSpec,
   PerkId,
   PerkSpec,
   Pickup,
   SupplyCrate,
+  TeleporterPad,
   WallRect,
   WeaponId,
   WeaponSpec,
@@ -21,6 +31,8 @@ export const ARENA_WIDTH = 1400;
 export const ARENA_HEIGHT = 1000;
 export const PLAYER_RADIUS = 20;
 export const WIN_KILLS = 10;
+export const TDM_WIN_KILLS = 15;
+export const KOTH_WIN_SCORE = 100;
 export const MAX_PLAYERS = 4;
 export const RESPAWN_SECONDS = 3.0;
 export const SPAWN_SHIELD_SECONDS = 2.0;
@@ -40,19 +52,23 @@ export const PICKUP_RESPAWN_SECONDS = 14;
 export const HEAVY_PICKUP_RESPAWN_SECONDS = 24;
 export const CRATE_RESPAWN_SECONDS = 22;
 
-export const CHAOS_EVENT_FIRST_DELAY = 22;
-export const CHAOS_EVENT_INTERVAL = 35;
+export const CHAOS_EVENT_FIRST_DELAY = 18;
+export const CHAOS_EVENT_INTERVAL = 28;
 export const OVERDRIVE_DURATION = 12;
 export const METEOR_STRIKE_DURATION = 8.5;
 
 export const EMOTE_DURATION = 2.4;
-export const EMOTE_MAP: Record<EmoteType, { label: string; display: string; color: string }> = {
+export const EMOTE_MAP: Record<EmoteType, { label: string; display: string; color: string; quick?: boolean }> = {
   cool: { label: 'Cool', display: '😎', color: '#38bdf8' },
   fire: { label: 'Fire', display: '🔥', color: '#fb923c' },
   laugh: { label: 'Laugh', display: '😂', color: '#facc15' },
-  gg: { label: 'GG', display: 'GG', color: '#34d399' },
+  gg: { label: 'GG', display: 'GG', color: '#34d399', quick: true },
+  nice: { label: 'Nice', display: 'NICE!', color: '#22d3ee', quick: true },
+  help: { label: 'Help', display: 'HELP!', color: '#fb7185', quick: true },
+  wait: { label: 'Wait', display: 'WAIT', color: '#c084fc', quick: true },
+  rush: { label: 'Rush', display: 'RUSH!', color: '#f59e0b', quick: true },
 };
-export const EMOTE_ORDER: EmoteType[] = ['cool', 'fire', 'laugh', 'gg'];
+export const EMOTE_ORDER: EmoteType[] = ['cool', 'fire', 'laugh', 'gg', 'nice', 'help', 'wait', 'rush'];
 
 export const PEER_PREFIX = 'bzm-arena-v1-';
 export const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -80,6 +96,111 @@ export const ICE_SERVERS: RTCIceServer[] = (() => {
   return servers;
 })();
 
+export const MATCH_MODES: Record<MatchMode, MatchModeSpec> = {
+  ffa: {
+    id: 'ffa',
+    name: 'Free-for-All',
+    shortName: 'FFA',
+    desc: 'Classic battle royale deathmatch',
+    accent: '#22d3ee',
+    targetLabel: `FT${WIN_KILLS}`,
+  },
+  tdm: {
+    id: 'tdm',
+    name: 'Team 2v2',
+    shortName: 'TDM',
+    desc: 'Cyan vs Rose squad battle',
+    accent: '#38bdf8',
+    targetLabel: `FT${TDM_WIN_KILLS}`,
+  },
+  koth: {
+    id: 'koth',
+    name: 'King of the Hill',
+    shortName: 'KOTH',
+    desc: 'Hold the moving control zone',
+    accent: '#facc15',
+    targetLabel: `${KOTH_WIN_SCORE}PT`,
+  },
+  last_stand: {
+    id: 'last_stand',
+    name: 'Last Stand',
+    shortName: 'BR',
+    desc: 'No respawns · fast storm',
+    accent: '#fb7185',
+    targetLabel: '1 LIFE',
+  },
+  gun_game: {
+    id: 'gun_game',
+    name: 'Gun Game',
+    shortName: 'GG',
+    desc: 'Every kill upgrades weapon',
+    accent: '#c084fc',
+    targetLabel: '7 TIERS',
+  },
+  zombie: {
+    id: 'zombie',
+    name: 'Zombie Waves',
+    shortName: 'ZOMB',
+    desc: 'Solo endless undead waves',
+    accent: '#a3e635',
+    soloOnly: true,
+    targetLabel: 'WAVES',
+  },
+};
+
+export const MATCH_MODE_LIST: MatchModeSpec[] = [
+  MATCH_MODES.ffa,
+  MATCH_MODES.tdm,
+  MATCH_MODES.koth,
+  MATCH_MODES.last_stand,
+  MATCH_MODES.gun_game,
+  MATCH_MODES.zombie,
+];
+
+export const MUTATORS: Record<MutatorId, MutatorSpec> = {
+  none: { id: 'none', name: 'Standard', desc: 'Classic arena rules', accent: '#94a3b8' },
+  random: { id: 'random', name: 'Random', desc: 'Surprise rule each match', accent: '#e879f9' },
+  one_shot: { id: 'one_shot', name: 'One-Shot', desc: 'Massive lethal damage', accent: '#fb7185' },
+  bouncing: { id: 'bouncing', name: 'Ricochet', desc: 'Bullets bounce off walls', accent: '#38bdf8' },
+  double_speed: { id: 'double_speed', name: 'Turbo', desc: 'Hyper movement speed', accent: '#facc15' },
+  vampire_all: { id: 'vampire_all', name: 'Vampire', desc: 'Everyone heals on hit', accent: '#f43f5e' },
+  black_hole: { id: 'black_hole', name: 'Singularity', desc: 'Black-hole grenades', accent: '#a855f7' },
+};
+
+export const MUTATOR_LIST: MutatorSpec[] = [
+  MUTATORS.none,
+  MUTATORS.random,
+  MUTATORS.one_shot,
+  MUTATORS.bouncing,
+  MUTATORS.double_speed,
+  MUTATORS.vampire_all,
+  MUTATORS.black_hole,
+];
+
+export const ACTIVE_MUTATOR_POOL: ActiveMutatorId[] = [
+  'one_shot',
+  'bouncing',
+  'double_speed',
+  'vampire_all',
+  'black_hole',
+];
+
+export function resolveMutator(mutator: MutatorId): ActiveMutatorId {
+  if (mutator !== 'random') return mutator;
+  return ACTIVE_MUTATOR_POOL[Math.floor(Math.random() * ACTIVE_MUTATOR_POOL.length)];
+}
+
+export const BOT_DIFFICULTY_CONFIG: Record<
+  BotDifficulty,
+  { label: string; aimError: number; fireDelayMult: number; speedMult: number; hpMult: number }
+> = {
+  easy: { label: 'Easy', aimError: 0.28, fireDelayMult: 1.5, speedMult: 0.84, hpMult: 0.88 },
+  normal: { label: 'Normal', aimError: 0.14, fireDelayMult: 1.08, speedMult: 0.96, hpMult: 1.0 },
+  hard: { label: 'Hard', aimError: 0.045, fireDelayMult: 0.8, speedMult: 1.08, hpMult: 1.12 },
+};
+
+export const BOT_PERSONALITIES: BotPersonality[] = ['rusher', 'sniper', 'brawler', 'balanced'];
+
 export const MAPS: Record<MapId, MapSpec> = {
   neon: {
     id: 'neon',
@@ -102,9 +223,23 @@ export const MAPS: Record<MapId, MapSpec> = {
     accent: '#a78bfa',
     hazardLabel: 'Boost Pads',
   },
+  cyber: {
+    id: 'cyber',
+    name: 'Cyber Facility',
+    shortDesc: 'Moving walls & portals',
+    accent: '#ec4899',
+    hazardLabel: 'Portals',
+  },
+  sky: {
+    id: 'sky',
+    name: 'Sky Fortress',
+    shortDesc: 'Jump pads & heavy cover',
+    accent: '#38bdf8',
+    hazardLabel: 'Jump Pads',
+  },
 };
 
-export const MAP_LIST: MapSpec[] = [MAPS.neon, MAPS.lava, MAPS.space];
+export const MAP_LIST: MapSpec[] = [MAPS.neon, MAPS.lava, MAPS.space, MAPS.cyber, MAPS.sky];
 
 export const PERKS: Record<PerkId, PerkSpec> = {
   vampire: {
@@ -164,6 +299,11 @@ export const HEROES: Record<HeroId, HeroSpec> = {
     maxHp: 100,
     maxShield: 50,
     traitLabel: 'Balanced Armor',
+    abilityName: 'Combat Stim',
+    abilityDesc: 'Speed burst + instant reload',
+    abilityCooldown: 8,
+    ultName: 'Airstrike',
+    ultDesc: 'Call 5-bomb missile barrage',
   },
   cyborg: {
     id: 'cyborg',
@@ -177,6 +317,11 @@ export const HEROES: Record<HeroId, HeroSpec> = {
     maxHp: 120,
     maxShield: 60,
     traitLabel: '+20 Max HP',
+    abilityName: 'Shield Dome',
+    abilityDesc: 'Deploy barrier + +25 shield',
+    abilityCooldown: 11,
+    ultName: 'Overcharge Nova',
+    ultDesc: 'EMP shockwave + full shield',
   },
   shadow: {
     id: 'shadow',
@@ -190,6 +335,11 @@ export const HEROES: Record<HeroId, HeroSpec> = {
     maxHp: 90,
     maxShield: 50,
     traitLabel: '+10% Move Speed',
+    abilityName: 'Phase Blink',
+    abilityDesc: 'Teleport 175px forward',
+    abilityCooldown: 7,
+    ultName: 'Phantom Cloak',
+    ultDesc: '5s invisibility + speed boost',
   },
   medic: {
     id: 'medic',
@@ -203,6 +353,47 @@ export const HEROES: Record<HeroId, HeroSpec> = {
     maxHp: 105,
     maxShield: 55,
     traitLabel: 'Fast Pod Regen',
+    abilityName: 'Heal Pulse',
+    abilityDesc: 'Heal self & nearby allies',
+    abilityCooldown: 10,
+    ultName: 'Sanctuary',
+    ultDesc: 'Large green regen field',
+  },
+  pyro: {
+    id: 'pyro',
+    name: 'Pyro',
+    role: 'Blaze',
+    color: '#f97316',
+    accent: '#fdba74',
+    darkTint: '#431407',
+    avatar: '/src/assets/images/hero_pyro_1797853694175.jpg',
+    speedBonus: 1.0,
+    maxHp: 110,
+    maxShield: 45,
+    traitLabel: 'Ignite Rounds',
+    abilityName: 'Flame Ring',
+    abilityDesc: 'Expanding burning fire nova',
+    abilityCooldown: 9,
+    ultName: 'Meteor Inferno',
+    ultDesc: 'Drop 3 giant firebombs',
+  },
+  volt: {
+    id: 'volt',
+    name: 'Volt',
+    role: 'Storm',
+    color: '#818cf8',
+    accent: '#a5f3fc',
+    darkTint: '#1e1b4b',
+    avatar: '/src/assets/images/hero_volt_1797853695073.jpg',
+    speedBonus: 1.07,
+    maxHp: 95,
+    maxShield: 55,
+    traitLabel: 'Chain Shock',
+    abilityName: 'Static Surge',
+    abilityDesc: 'Zap & slow nearby enemies',
+    abilityCooldown: 8.5,
+    ultName: 'Thunderstorm',
+    ultDesc: 'Chain lightning hits all foes',
   },
 };
 
@@ -211,6 +402,8 @@ export const HERO_LIST: HeroSpec[] = [
   HEROES.cyborg,
   HEROES.shadow,
   HEROES.medic,
+  HEROES.pyro,
+  HEROES.volt,
 ];
 
 export const WEAPONS: Record<WeaponId, WeaponSpec> = {
@@ -252,6 +445,26 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     splashRadius: 0,
     knockback: 210,
   },
+  flamethrower: {
+    id: 'flamethrower',
+    name: 'Flamethrower',
+    shortName: 'FL-4',
+    color: '#f97316',
+    glow: '#ea580c',
+    damage: 9,
+    fireRate: 0.075,
+    projectileSpeed: 470,
+    pellets: 1,
+    spread: 0.22,
+    magSize: 40,
+    reserveMax: 180,
+    reloadTime: 1.45,
+    radius: 12,
+    range: 250,
+    splashRadius: 0,
+    knockback: 30,
+    isFlame: true,
+  },
   plasma: {
     id: 'plasma',
     name: 'Plasma Gun',
@@ -270,6 +483,27 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
     range: 640,
     splashRadius: 72,
     knockback: 280,
+  },
+  lightning: {
+    id: 'lightning',
+    name: 'Chain Lightning',
+    shortName: 'LC-8',
+    color: '#a5f3fc',
+    glow: '#818cf8',
+    damage: 28,
+    fireRate: 0.44,
+    projectileSpeed: 2200,
+    pellets: 1,
+    spread: 0.02,
+    magSize: 10,
+    reserveMax: 50,
+    reloadTime: 1.4,
+    radius: 4,
+    range: 540,
+    splashRadius: 0,
+    knockback: 110,
+    isHitscan: true,
+    isChain: true,
   },
   rocket: {
     id: 'rocket',
@@ -314,8 +548,17 @@ export const WEAPONS: Record<WeaponId, WeaponSpec> = {
   },
 };
 
-export const BASE_WEAPON_ORDER: WeaponId[] = ['rifle', 'shotgun', 'plasma'];
-export const ALL_WEAPON_ORDER: WeaponId[] = ['rifle', 'shotgun', 'plasma', 'rocket', 'railgun'];
+export const BASE_WEAPON_ORDER: WeaponId[] = ['rifle', 'shotgun', 'flamethrower', 'plasma', 'lightning'];
+export const ALL_WEAPON_ORDER: WeaponId[] = [
+  'rifle',
+  'shotgun',
+  'flamethrower',
+  'plasma',
+  'lightning',
+  'rocket',
+  'railgun',
+];
+export const GUN_GAME_LADDER: WeaponId[] = [...ALL_WEAPON_ORDER];
 
 export const ARENA_BG_IMAGE = '/src/assets/images/lobby_arena_bg_1797840260625.jpg';
 
@@ -329,6 +572,26 @@ export const SPAWN_POINTS: Array<{ x: number; y: number }> = [
   { x: 130, y: ARENA_HEIGHT / 2 },
   { x: ARENA_WIDTH - 130, y: ARENA_HEIGHT / 2 },
 ];
+
+export const KOTH_WAYPOINTS: Array<{ x: number; y: number }> = [
+  { x: ARENA_WIDTH / 2, y: ARENA_HEIGHT / 2 },
+  { x: 460, y: 260 },
+  { x: ARENA_WIDTH - 460, y: ARENA_HEIGHT - 260 },
+  { x: ARENA_WIDTH - 460, y: 260 },
+  { x: 460, y: ARENA_HEIGHT - 260 },
+];
+
+export function createInitialKothZone(): KothZoneState {
+  return {
+    x: ARENA_WIDTH / 2,
+    y: ARENA_HEIGHT / 2,
+    radius: 105,
+    ownerTeam: null,
+    ownerId: null,
+    contested: false,
+    moveTimer: 26,
+  };
+}
 
 export const ARENA_WALLS: WallRect[] = [
   { id: 'w-tl-1', x: 240, y: 210, w: 150, h: 30, kind: 'metal' },
@@ -370,32 +633,88 @@ export function createInitialLavaPools(mapId: MapId): LavaPool[] {
 }
 
 export function createBoostPads(mapId: MapId): BoostPad[] {
-  if (mapId !== 'space') return [];
+  if (mapId === 'space') {
+    return [
+      { id: 'boost-top', x: 640, y: 120, w: 120, h: 52, dirX: 1, dirY: 0, force: 940 },
+      { id: 'boost-bot', x: 640, y: ARENA_HEIGHT - 172, w: 120, h: 52, dirX: -1, dirY: 0, force: 940 },
+      { id: 'boost-left', x: 240, y: 445, w: 52, h: 110, dirX: 0, dirY: -1, force: 940 },
+      { id: 'boost-right', x: ARENA_WIDTH - 292, y: 445, w: 52, h: 110, dirX: 0, dirY: 1, force: 940 },
+    ];
+  }
+  if (mapId === 'sky') {
+    return [
+      { id: 'jump-tl', x: 185, y: 360, w: 58, h: 58, dirX: 0.85, dirY: -0.52, force: 1180, isJump: true },
+      { id: 'jump-tr', x: ARENA_WIDTH - 243, y: 360, w: 58, h: 58, dirX: -0.85, dirY: -0.52, force: 1180, isJump: true },
+      { id: 'jump-bl', x: 185, y: ARENA_HEIGHT - 418, w: 58, h: 58, dirX: 0.85, dirY: 0.52, force: 1180, isJump: true },
+      { id: 'jump-br', x: ARENA_WIDTH - 243, y: ARENA_HEIGHT - 418, w: 58, h: 58, dirX: -0.85, dirY: 0.52, force: 1180, isJump: true },
+      { id: 'jump-mid-t', x: 670, y: 120, w: 60, h: 54, dirX: 0, dirY: 1, force: 1120, isJump: true },
+      { id: 'jump-mid-b', x: 670, y: ARENA_HEIGHT - 174, w: 60, h: 54, dirX: 0, dirY: -1, force: 1120, isJump: true },
+    ];
+  }
+  return [];
+}
+
+export function createTeleporters(mapId: MapId): TeleporterPad[] {
+  if (mapId !== 'cyber') return [];
   return [
-    { id: 'boost-top', x: 640, y: 120, w: 120, h: 52, dirX: 1, dirY: 0, force: 940 },
-    { id: 'boost-bot', x: 640, y: ARENA_HEIGHT - 172, w: 120, h: 52, dirX: -1, dirY: 0, force: 940 },
-    { id: 'boost-left', x: 240, y: 445, w: 52, h: 110, dirX: 0, dirY: -1, force: 940 },
-    { id: 'boost-right', x: ARENA_WIDTH - 292, y: 445, w: 52, h: 110, dirX: 0, dirY: 1, force: 940 },
+    { id: 'tp-a1', pairId: 'tp-a2', x: 115, y: 295, radius: 30, color: '#ec4899' },
+    { id: 'tp-a2', pairId: 'tp-a1', x: ARENA_WIDTH - 115, y: ARENA_HEIGHT - 295, radius: 30, color: '#ec4899' },
+    { id: 'tp-b1', pairId: 'tp-b2', x: ARENA_WIDTH - 115, y: 295, radius: 30, color: '#22d3ee' },
+    { id: 'tp-b2', pairId: 'tp-b1', x: 115, y: ARENA_HEIGHT - 295, radius: 30, color: '#22d3ee' },
   ];
 }
 
-export function createInitialZone(): DangerZoneState {
+export function createMovingWalls(mapId: MapId): MovingWallState[] {
+  if (mapId !== 'cyber') return [];
+  return [
+    {
+      id: 'mw-top',
+      baseX: 640,
+      baseY: 165,
+      x: 640,
+      y: 165,
+      w: 120,
+      h: 22,
+      axis: 'x',
+      range: 190,
+      speed: 1.05,
+      phase: 0,
+      color: '#ec4899',
+    },
+    {
+      id: 'mw-bot',
+      baseX: 640,
+      baseY: ARENA_HEIGHT - 187,
+      x: 640,
+      y: ARENA_HEIGHT - 187,
+      w: 120,
+      h: 22,
+      axis: 'x',
+      range: 190,
+      speed: 1.05,
+      phase: Math.PI,
+      color: '#ec4899',
+    },
+  ];
+}
+
+export function createInitialZone(fast = false): DangerZoneState {
   const ox = (Math.random() - 0.5) * 140;
   const oy = (Math.random() - 0.5) * 100;
   return {
     centerX: ARENA_WIDTH / 2 + ox,
     centerY: ARENA_HEIGHT / 2 + oy,
     radius: 900,
-    targetRadius: 195,
-    minRadius: 195,
+    targetRadius: fast ? 110 : 195,
+    minRadius: fast ? 110 : 195,
     stage: 1,
     active: true,
-    damagePerSec: 8,
+    damagePerSec: fast ? 14 : 8,
   };
 }
 
-export function createInitialCrates(): SupplyCrate[] {
-  return [
+export function createInitialCrates(mapId: MapId = 'neon'): SupplyCrate[] {
+  const base: SupplyCrate[] = [
     { id: 'crate-1', x: 520, y: 200, size: 42, hp: 50, maxHp: 50, respawnTimer: 0, hitFlash: 0 },
     { id: 'crate-2', x: ARENA_WIDTH - 520, y: 200, size: 42, hp: 50, maxHp: 50, respawnTimer: 0, hitFlash: 0 },
     { id: 'crate-3', x: 520, y: ARENA_HEIGHT - 200, size: 42, hp: 50, maxHp: 50, respawnTimer: 0, hitFlash: 0 },
@@ -403,6 +722,15 @@ export function createInitialCrates(): SupplyCrate[] {
     { id: 'crate-5', x: 560, y: 500, size: 40, hp: 50, maxHp: 50, respawnTimer: 0, hitFlash: 0 },
     { id: 'crate-6', x: ARENA_WIDTH - 560, y: 500, size: 40, hp: 50, maxHp: 50, respawnTimer: 0, hitFlash: 0 },
   ];
+  if (mapId === 'sky') {
+    base.push(
+      { id: 'crate-7', x: 420, y: 150, size: 42, hp: 60, maxHp: 60, respawnTimer: 0, hitFlash: 0 },
+      { id: 'crate-8', x: ARENA_WIDTH - 420, y: 150, size: 42, hp: 60, maxHp: 60, respawnTimer: 0, hitFlash: 0 },
+      { id: 'crate-9', x: 420, y: ARENA_HEIGHT - 150, size: 42, hp: 60, maxHp: 60, respawnTimer: 0, hitFlash: 0 },
+      { id: 'crate-10', x: ARENA_WIDTH - 420, y: ARENA_HEIGHT - 150, size: 42, hp: 60, maxHp: 60, respawnTimer: 0, hitFlash: 0 }
+    );
+  }
+  return base;
 }
 
 export function createInitialPickups(): Pickup[] {
@@ -433,14 +761,18 @@ export function createInitialAmmo() {
     mag: {
       rifle: WEAPONS.rifle.magSize,
       shotgun: WEAPONS.shotgun.magSize,
+      flamethrower: WEAPONS.flamethrower.magSize,
       plasma: WEAPONS.plasma.magSize,
+      lightning: WEAPONS.lightning.magSize,
       rocket: WEAPONS.rocket.magSize,
       railgun: WEAPONS.railgun.magSize,
     },
     reserve: {
       rifle: WEAPONS.rifle.reserveMax,
       shotgun: WEAPONS.shotgun.reserveMax,
+      flamethrower: WEAPONS.flamethrower.reserveMax,
       plasma: WEAPONS.plasma.reserveMax,
+      lightning: WEAPONS.lightning.reserveMax,
       rocket: WEAPONS.rocket.reserveMax,
       railgun: WEAPONS.railgun.reserveMax,
     },

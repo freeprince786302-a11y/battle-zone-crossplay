@@ -2,19 +2,40 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Bomb,
+  Crosshair,
+  EyeOff,
+  Feather,
   Flame,
   Gamepad2,
+  HeartPulse,
   LogOut,
+  Maximize,
   Package,
   RefreshCw,
+  Shuffle,
+  Skull,
   Smile,
   Sparkles,
   Volume2,
   VolumeX,
   Wind,
+  X,
   Zap,
 } from 'lucide-react';
-import { EMOTE_MAP, EMOTE_ORDER, MAPS, PERKS, WEAPONS, WIN_KILLS } from '../game/constants';
+import {
+  EMOTE_MAP,
+  EMOTE_ORDER,
+  GUN_GAME_LADDER,
+  HEROES,
+  KOTH_WIN_SCORE,
+  MAPS,
+  MATCH_MODES,
+  MUTATORS,
+  PERKS,
+  TDM_WIN_KILLS,
+  WEAPONS,
+  WIN_KILLS,
+} from '../game/constants';
 import { DeviceType, EmoteType, GraphicsQuality, HudSnapshot, PerkId } from '../game/types';
 
 interface GameHudProps {
@@ -29,6 +50,7 @@ interface GameHudProps {
   onLeave: () => void;
   onSelectPerk: (perk: PerkId) => void;
   onEmote: (emote: EmoteType) => void;
+  onStopReplay?: () => void;
 }
 
 const PERK_KEYS = ['Z', 'X', 'C'];
@@ -74,6 +96,7 @@ export const GameHud: React.FC<GameHudProps> = ({
   onLeave,
   onSelectPerk,
   onEmote,
+  onStopReplay,
 }) => {
   const [emoteOpen, setEmoteOpen] = useState(false);
 
@@ -90,8 +113,11 @@ export const GameHud: React.FC<GameHudProps> = ({
   const lowHp = hud.localAlive && hpPct > 0 && hpPct <= 25;
 
   const wSpec = WEAPONS[hud.localWeapon];
+  const heroSpec = HEROES[hud.localHeroId] ?? HEROES.commando;
   const magPct = hud.localMagMax > 0 ? Math.max(0, Math.min(100, (hud.localMag / hud.localMagMax) * 100)) : 0;
   const dashReady = hud.localDashCooldown <= 0.05;
+  const abilityReady = hud.localAbilityCooldown <= 0.05;
+  const ultReady = hud.localUltCharge >= 100;
   const grenadeReady = hud.localGrenadeCooldown <= 0.05;
 
   const chaos = hud.activeChaos;
@@ -106,7 +132,23 @@ export const GameHud: React.FC<GameHudProps> = ({
               color: '#34d399',
               icon: <Package className="h-3 w-3 shrink-0" />,
             }
-          : null;
+          : chaos?.type === 'LOW_GRAVITY'
+            ? { label: 'LOW GRAV', color: '#38bdf8', icon: <Feather className="h-3 w-3 shrink-0" /> }
+            : chaos?.type === 'MIRROR_CONTROLS'
+              ? { label: 'MIRROR', color: '#e879f9', icon: <Shuffle className="h-3 w-3 shrink-0" /> }
+              : chaos?.type === 'GIANT_BULLETS'
+                ? { label: 'GIANT', color: '#fb7185', icon: <Maximize className="h-3 w-3 shrink-0" /> }
+                : chaos?.type === 'INVISIBLE'
+                  ? { label: 'CLOAK', color: '#94a3b8', icon: <EyeOff className="h-3 w-3 shrink-0" /> }
+                  : chaos?.type === 'BOMB_RAIN'
+                    ? { label: 'BOMB RAIN', color: '#f97316', icon: <Bomb className="h-3 w-3 shrink-0" /> }
+                    : chaos?.type === 'REGEN_ZONE'
+                      ? { label: 'HEAL ZONE', color: '#4ade80', icon: <HeartPulse className="h-3 w-3 shrink-0" /> }
+                      : null;
+
+  const aliveCount = hud.players.filter((p) => p.alive && !p.eliminatedPermanent).length;
+  const modeSpec = MATCH_MODES[hud.matchMode] ?? MATCH_MODES.ffa;
+  const mutatorSpec = MUTATORS[hud.mutator];
 
   const formatKillVerb = (weapon: HudSnapshot['killFeed'][number]['weapon']) => {
     if (weapon === 'zone') return 'zone';
@@ -150,12 +192,26 @@ export const GameHud: React.FC<GameHudProps> = ({
             {hud.players.slice(0, 4).map((p) => {
               const isLocal = p.id === hud.localId;
               const pHp = p.maxHp > 0 ? Math.max(0, Math.min(100, (p.hp / p.maxHp) * 100)) : 0;
+              const teamBorder =
+                hud.matchMode === 'tdm'
+                  ? p.team === 0
+                    ? 'ring-1 ring-cyan-400/70'
+                    : 'ring-1 ring-rose-400/70'
+                  : isLocal
+                    ? 'ring-1 ring-cyan-400/55'
+                    : '';
+              const metric =
+                hud.matchMode === 'koth'
+                  ? `${Math.floor(p.kothScore)}`
+                  : hud.matchMode === 'gun_game'
+                    ? `T${Math.min(GUN_GAME_LADDER.length, p.gunGameTier + 1)}`
+                    : `${p.kills}`;
               return (
                 <div
                   key={p.id}
                   className={`flex min-w-[66px] max-w-[132px] shrink-0 flex-col rounded-lg px-2 py-0.5 ${
-                    isLocal ? 'bg-slate-800/90 ring-1 ring-cyan-400/55' : 'bg-slate-900/55'
-                  }`}
+                    isLocal ? 'bg-slate-800/90' : 'bg-slate-900/55'
+                  } ${teamBorder} ${p.eliminatedPermanent ? 'opacity-45' : ''}`}
                 >
                   <div className="flex items-center justify-between gap-1">
                     <div className="flex min-w-0 items-center gap-1">
@@ -170,7 +226,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                       </span>
                     </div>
                     <span className="font-mono-num shrink-0 text-[11px] font-bold leading-none text-white">
-                      {p.kills}
+                      {metric}
                     </span>
                   </div>
                   <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-800">
@@ -178,7 +234,12 @@ export const GameHud: React.FC<GameHudProps> = ({
                       className="h-full transition-all duration-150"
                       style={{
                         width: `${p.alive ? pHp : 0}%`,
-                        backgroundColor: p.color,
+                        backgroundColor:
+                          hud.matchMode === 'tdm'
+                            ? p.team === 0
+                              ? '#22d3ee'
+                              : '#fb7185'
+                            : p.color,
                       }}
                     />
                   </div>
@@ -187,8 +248,46 @@ export const GameHud: React.FC<GameHudProps> = ({
             })}
           </div>
 
-          {/* Match Timer + Zone + Room + Chaos Event Chip */}
+          {/* Match Mode Status + Timer + Mutator + Chaos Event Chip */}
           <div className="flex flex-wrap items-center justify-center gap-1">
+            {hud.matchMode === 'tdm' && (
+              <div className="flex items-center gap-1.5 rounded-md bg-slate-950/86 px-2 py-0.5 text-[10px] font-extrabold ring-1 ring-white/10 backdrop-blur-sm">
+                <span className="font-mono-num text-cyan-300">CYAN {hud.teamKills[0]}</span>
+                <span className="text-slate-600">VS</span>
+                <span className="font-mono-num text-rose-400">{hud.teamKills[1]} ROSE</span>
+                <span className="hidden text-slate-500 sm:inline">/{TDM_WIN_KILLS}</span>
+              </div>
+            )}
+
+            {hud.matchMode === 'zombie' && (
+              <div className="flex items-center gap-1.5 rounded-md bg-slate-950/88 px-2 py-0.5 text-[10px] font-bold text-lime-300 ring-1 ring-lime-400/40 backdrop-blur-sm">
+                <Skull className="h-3 w-3 shrink-0" />
+                <span>W{hud.zombieWave}</span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono-num text-white">{hud.zombiesRemaining} left</span>
+              </div>
+            )}
+
+            {hud.matchMode === 'last_stand' && (
+              <div className="flex items-center gap-1 rounded-md bg-slate-950/88 px-2 py-0.5 text-[10px] font-bold text-rose-300 ring-1 ring-rose-400/40 backdrop-blur-sm">
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span className="font-mono-num">{aliveCount} ALIVE</span>
+              </div>
+            )}
+
+            {hud.matchMode === 'koth' && (
+              <div className="flex items-center gap-1 rounded-md bg-slate-950/88 px-2 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-400/40 backdrop-blur-sm">
+                <span>
+                  {hud.kothContested
+                    ? 'CONTESTED'
+                    : hud.kothOwnerTeam === null
+                      ? 'HILL OPEN'
+                      : 'HILL HELD'}
+                </span>
+                <span className="font-mono-num text-white">/{KOTH_WIN_SCORE}</span>
+              </div>
+            )}
+
             <div className="flex items-center gap-1.5 rounded-md bg-slate-950/78 px-2 py-0.5 text-[10px] font-semibold text-slate-300 ring-1 ring-white/10 backdrop-blur-sm">
               <span className="font-mono-num font-bold text-white">
                 {formatClock(hud.matchTime)}
@@ -196,12 +295,33 @@ export const GameHud: React.FC<GameHudProps> = ({
               <span className="text-slate-600">·</span>
               <span className="text-cyan-300">Z{hud.zoneStage}</span>
               <span className="hidden text-slate-600 sm:inline">·</span>
-              <span className="hidden text-slate-400 sm:inline">FT{WIN_KILLS}</span>
+              <span className="hidden font-bold sm:inline" style={{ color: modeSpec.accent }}>
+                {hud.matchMode === 'ffa' ? `FT${WIN_KILLS}` : modeSpec.shortName}
+              </span>
               <span className="hidden text-slate-600 md:inline">·</span>
               <span className="hidden truncate md:inline" style={{ color: MAPS[hud.mapId].accent }}>
                 {hud.roomCode || MAPS[hud.mapId].name}
               </span>
             </div>
+
+            {hud.mutator !== 'none' && mutatorSpec && (
+              <div
+                className="flex items-center gap-1 rounded-md bg-slate-950/88 px-2 py-0.5 text-[10px] font-bold tracking-wide backdrop-blur-sm"
+                style={{
+                  color: mutatorSpec.accent,
+                  boxShadow: `0 0 0 1px ${mutatorSpec.accent}77`,
+                }}
+              >
+                <span>{mutatorSpec.name.toUpperCase()}</span>
+              </div>
+            )}
+
+            {hud.localComebackActive && (
+              <div className="flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold tracking-wide text-amber-200 ring-1 ring-amber-400/60 backdrop-blur-sm">
+                <Flame className="h-3 w-3 shrink-0 text-amber-300" />
+                SURGE +25%
+              </div>
+            )}
 
             {chaos && chaosMeta && (
               <div
@@ -385,9 +505,9 @@ export const GameHud: React.FC<GameHudProps> = ({
             </div>
           </div>
 
-          {/* Emote Popover drops downward cleanly from Top-Right */}
+          {/* Emote & Quick Chat Popover drops downward cleanly from Top-Right */}
           {emoteOpen && (
-            <div className="animate-feed-in flex items-center gap-1.5 rounded-full bg-slate-950/92 p-1.5 ring-1 ring-white/15 backdrop-blur-md">
+            <div className="animate-feed-in grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-950/94 p-2 ring-1 ring-white/15 backdrop-blur-md">
               {EMOTE_ORDER.map((id) => {
                 const spec = EMOTE_MAP[id];
                 return (
@@ -398,15 +518,17 @@ export const GameHud: React.FC<GameHudProps> = ({
                       e.stopPropagation();
                       handlePickEmote(id);
                     }}
-                    className="touch-none-strict flex h-9 w-9 items-center justify-center rounded-full bg-slate-800/90 text-base transition-transform active:scale-90"
+                    className={`touch-none-strict flex h-9 items-center justify-center rounded-xl bg-slate-800/90 px-2 transition-transform active:scale-90 ${
+                      spec.quick ? 'min-w-[46px]' : 'w-10 text-base'
+                    }`}
                     style={{ boxShadow: `0 0 0 1px ${spec.color}77` }}
                   >
-                    {id === 'gg' ? (
+                    {spec.quick ? (
                       <span
-                        className="font-display text-xs font-extrabold"
+                        className="font-display text-[10px] font-extrabold tracking-wide whitespace-nowrap"
                         style={{ color: spec.color }}
                       >
-                        GG
+                        {spec.display}
                       </span>
                     ) : (
                       spec.display
@@ -447,9 +569,46 @@ export const GameHud: React.FC<GameHudProps> = ({
       )}
 
       {/* PC Compact Weapon & Cooldown Bar (shown only when Touch HUD is hidden) */}
-      {!showTouchHud && hud.phase === 'PLAYING' && (
+      {!showTouchHud && hud.phase === 'PLAYING' && !hud.replaying && (
         <div className="pointer-events-none fixed bottom-4 right-4 z-20 flex items-end gap-2">
           <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 px-3 py-2 ring-1 ring-white/10 backdrop-blur-md">
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
+                  abilityReady ? 'bg-slate-800 text-white' : 'bg-slate-900 text-slate-500 ring-white/10'
+                }`}
+                style={abilityReady ? { boxShadow: `0 0 0 1.5px ${heroSpec.color}` } : undefined}
+              >
+                {abilityReady ? (
+                  <Zap className="h-4 w-4" style={{ color: heroSpec.color }} />
+                ) : (
+                  <span className="font-mono-num text-[11px] font-bold" style={{ color: heroSpec.color }}>
+                    {Math.ceil(hud.localAbilityCooldown)}
+                  </span>
+                )}
+              </div>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">E</span>
+            </div>
+
+            <div className="flex flex-col items-center gap-0.5">
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
+                  ultReady
+                    ? 'bg-amber-400/30 text-amber-200 ring-amber-300 shadow-[0_0_12px_rgba(250,204,21,0.5)]'
+                    : 'bg-slate-900 text-amber-300/75 ring-white/10'
+                }`}
+              >
+                {ultReady ? (
+                  <Sparkles className="h-4 w-4 text-amber-200" />
+                ) : (
+                  <span className="font-mono-num text-[9px] font-bold text-amber-300">
+                    {Math.floor(hud.localUltCharge)}%
+                  </span>
+                )}
+              </div>
+              <span className="font-mono-num text-[9px] font-bold text-slate-400">F</span>
+            </div>
+
             <div className="flex flex-col items-center gap-0.5">
               <div
                 className={`flex h-9 w-9 items-center justify-center rounded-lg ring-1 ${
@@ -592,17 +751,46 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* Replay Banner */}
+      {hud.replaying && (
+        <div
+          className="pointer-events-auto fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          data-ui-control="true"
+        >
+          <span className="flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-cyan-300">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
+            KILL CAM REPLAY
+          </span>
+          {onStopReplay && (
+            <button
+              type="button"
+              onClick={onStopReplay}
+              className="flex h-7 items-center gap-1 rounded-full bg-slate-800 px-3 text-[11px] font-bold text-white hover:bg-slate-700 active:scale-95"
+            >
+              <X className="h-3.5 w-3.5" />
+              Exit
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Respawn Countdown Overlay */}
-      {!hud.localAlive && hud.phase === 'PLAYING' && (
+      {!hud.localAlive && hud.phase === 'PLAYING' && !hud.replaying && (
         <div className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center bg-slate-950/32">
           <div className="rounded-2xl bg-slate-950/88 px-7 py-4 text-center ring-1 ring-rose-400/40 backdrop-blur-md">
             <p className="font-display text-2xl font-bold tracking-wide text-rose-400">
-              ELIMINATED
+              {hud.matchMode === 'last_stand' ? 'OUT' : 'ELIMINATED'}
             </p>
-            <p className="font-mono-num mt-0.5 text-3xl font-bold text-white">
-              {Math.ceil(hud.localRespawnTimer)}s
-            </p>
-            <p className="text-xs text-slate-400">Respawning</p>
+            {hud.matchMode === 'last_stand' ? (
+              <p className="mt-1 text-xs font-medium text-slate-300">Spectating Last Stand</p>
+            ) : (
+              <>
+                <p className="font-mono-num mt-0.5 text-3xl font-bold text-white">
+                  {Math.ceil(hud.localRespawnTimer)}s
+                </p>
+                <p className="text-xs text-slate-400">Respawning</p>
+              </>
+            )}
           </div>
         </div>
       )}
