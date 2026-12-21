@@ -12,6 +12,8 @@ export type GameMode = 'online' | 'solo';
 
 export type DeviceType = 'pc' | 'mob';
 
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export type PickupType =
   | 'health'
   | 'shield'

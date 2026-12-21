@@ -31,12 +31,19 @@ import {
   DeviceType,
   GameMode,
   GamePhase,
+  GraphicsQuality,
   HeroId,
   LobbyMember,
   MapId,
   NetworkRole,
 } from '../game/types';
 import { PWAInstallButton } from './PWAInstallButton';
+
+const QUALITY_OPTIONS: { id: GraphicsQuality; label: string; short: string }[] = [
+  { id: 'low', label: 'Low', short: 'L' },
+  { id: 'medium', label: 'Med', short: 'M' },
+  { id: 'high', label: 'High', short: 'H' },
+];
 
 interface LobbyScreenProps {
   phase: GamePhase;
@@ -50,6 +57,8 @@ interface LobbyScreenProps {
   connectionError: string | null;
   muted: boolean;
   showTouchHud: boolean;
+  graphicsQuality: GraphicsQuality;
+  onQualityChange: (quality: GraphicsQuality) => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
   onRequestFullscreen: () => void;
@@ -98,6 +107,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   connectionError,
   muted,
   showTouchHud,
+  graphicsQuality,
+  onQualityChange,
   onToggleTouchHud,
   onToggleMute,
   onRequestFullscreen,
@@ -176,9 +187,9 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
       </div>
 
       {/* Slim Cross-Platform Header */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-3 pt-safe pl-safe pr-safe sm:px-5 lg:px-6 lg:py-2.5">
+      <header className="relative z-10 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pt-safe pl-safe pr-safe sm:flex-nowrap sm:px-5 lg:px-6 lg:py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="font-display shrink-0 whitespace-nowrap text-xl font-extrabold tracking-wide text-white sm:text-2xl">
+          <div className="font-display shrink-0 whitespace-nowrap text-base font-extrabold tracking-wide text-white sm:text-2xl">
             BATTLE ZONE <span className="text-cyan-400">CROSSPLAY</span>
           </div>
           <span className="hidden truncate text-xs text-slate-400 md:inline">
@@ -186,14 +197,45 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div
+            role="group"
+            aria-label="Graphics quality"
+            className="flex h-8 items-center rounded-lg bg-slate-900/78 p-0.5 ring-1 ring-white/10 backdrop-blur-md sm:h-9 lg:h-10"
+          >
+            {QUALITY_OPTIONS.map((opt) => {
+              const active = graphicsQuality === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onQualityChange(opt.id)}
+                  title={`Graphics: ${opt.label}`}
+                  aria-pressed={active}
+                  className={`flex h-full items-center justify-center rounded-md px-1.5 text-[10px] font-bold transition-colors sm:px-2 lg:text-[11px] ${
+                    active
+                      ? opt.id === 'low'
+                        ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/45'
+                        : opt.id === 'medium'
+                          ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/45'
+                          : 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/45'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <span className="sm:hidden">{opt.short}</span>
+                  <span className="hidden sm:inline">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
           <PWAInstallButton />
           <button
             type="button"
             onClick={onToggleTouchHud}
             title={showTouchHud ? 'Hide Touch Controls' : 'Show Touch Controls'}
             aria-label="Toggle touch controls"
-            className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[11px] font-semibold ring-1 backdrop-blur-md transition-colors active:scale-95 lg:h-10 ${
+            className={`flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] font-semibold ring-1 backdrop-blur-md transition-colors active:scale-95 sm:h-9 sm:px-2.5 lg:h-10 ${
               showTouchHud
                 ? 'bg-emerald-500/20 text-emerald-200 ring-emerald-400/45'
                 : 'bg-slate-900/78 text-slate-300 ring-white/10 hover:bg-slate-800'
@@ -209,7 +251,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             type="button"
             onClick={onRequestFullscreen}
             aria-label="Toggle fullscreen"
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 lg:h-10 lg:w-10"
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 sm:h-9 sm:w-9 lg:h-10 lg:w-10"
           >
             <Maximize2 className="h-4 w-4 text-slate-300" />
           </button>
@@ -218,7 +260,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
             type="button"
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-900/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 lg:h-10 lg:w-10"
+            className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 sm:h-9 sm:w-9 lg:h-10 lg:w-10"
           >
             {muted ? (
               <VolumeX className="h-4 w-4 text-rose-400" />

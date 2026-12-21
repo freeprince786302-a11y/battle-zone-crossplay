@@ -44,7 +44,7 @@ import {
   getLevelXpRequired,
 } from './constants';
 import { NetworkManager } from './network';
-import { ArenaRenderer } from './renderer';
+import { ArenaRenderer, RenderState } from './renderer';
 import {
   ActiveChaosEvent,
   AnnouncementBanner,
@@ -59,6 +59,7 @@ import {
   FloatingText,
   GameEventMessage,
   GamePhase,
+  GraphicsQuality,
   GrenadeEntity,
   HeroId,
   HudSnapshot,
@@ -113,6 +114,8 @@ function circleIntersectsRect(
   return dx * dx + dy * dy < cr * cr;
 }
 
+const RESOLVE_SCRATCH = { x: 0, y: 0 };
+
 function resolveCircleRect(
   cx: number,
   cy: number,
@@ -127,21 +130,37 @@ function resolveCircleRect(
   const dx = cx - nx;
   const dy = cy - ny;
   const distSq = dx * dx + dy * dy;
-  if (distSq >= cr * cr) return { x: cx, y: cy };
+  if (distSq >= cr * cr) {
+    RESOLVE_SCRATCH.x = cx;
+    RESOLVE_SCRATCH.y = cy;
+    return RESOLVE_SCRATCH;
+  }
   if (distSq < 0.0001) {
     const left = cx - rx;
     const right = rx + rw - cx;
     const top = cy - ry;
     const bottom = ry + rh - cy;
     const m = Math.min(left, right, top, bottom);
-    if (m === left) return { x: rx - cr, y: cy };
-    if (m === right) return { x: rx + rw + cr, y: cy };
-    if (m === top) return { x: cx, y: ry - cr };
-    return { x: cx, y: ry + rh + cr };
+    if (m === left) {
+      RESOLVE_SCRATCH.x = rx - cr;
+      RESOLVE_SCRATCH.y = cy;
+    } else if (m === right) {
+      RESOLVE_SCRATCH.x = rx + rw + cr;
+      RESOLVE_SCRATCH.y = cy;
+    } else if (m === top) {
+      RESOLVE_SCRATCH.x = cx;
+      RESOLVE_SCRATCH.y = ry - cr;
+    } else {
+      RESOLVE_SCRATCH.x = cx;
+      RESOLVE_SCRATCH.y = ry + rh + cr;
+    }
+    return RESOLVE_SCRATCH;
   }
   const dist = Math.sqrt(distSq);
   const overlap = cr - dist;
-  return { x: cx + (dx / dist) * overlap, y: cy + (dy / dist) * overlap };
+  RESOLVE_SCRATCH.x = cx + (dx / dist) * overlap;
+  RESOLVE_SCRATCH.y = cy + (dy / dist) * overlap;
+  return RESOLVE_SCRATCH;
 }
 
 function segmentIntersectsRect(
@@ -158,13 +177,12 @@ function segmentIntersectsRect(
   let t1 = 1;
   const dx = x2 - x1;
   const dy = y2 - y1;
-  const checks = [
-    [-dx, x1 - rx],
-    [dx, rx + rw - x1],
-    [-dy, y1 - ry],
-    [dy, ry + rh - y1],
-  ];
-  for (const [p, q] of checks) {
+
+  // Unrolled slab tests (zero allocations)
+  for (let i = 0; i < 4; i++) {
+    const p = i === 0 ? -dx : i === 1 ? dx : i === 2 ? -dy : dy;
+    const q =
+      i === 0 ? x1 - rx : i === 1 ? rx + rw - x1 : i === 2 ? y1 - ry : ry + rh - y1;
     if (Math.abs(p) < 1e-8) {
       if (q < 0) return false;
     } else {
@@ -294,6 +312,7 @@ export class GameEngine {
   private touchAimActive = false;
   private touchAimX = 0;
   private touchAimY = 0;
+  private touchAimHoldTimer = 0;
   private touchFiring = false;
   private tapShotQueued = false;
   private dashQueued = false;
@@ -310,15 +329,86 @@ export class GameEngine {
 
   private viewWidth = 844;
   private viewHeight = 390;
+  private currentDpr = 1;
   private safeLeft = 0;
   private safeTop = 0;
   private zoom = 0.85;
+  private quality: GraphicsQuality = 'medium';
   private paused = false;
   private projCounter = 0;
   private ftCounter = 0;
   private beamCounter = 0;
   private grenadeCounter = 0;
   private hazardCounter = 0;
+
+  // Reusable hot-loop buffers to eliminate per-frame GC allocations
+  private playerListCache: PlayerState[] = [];
+  private localInputBuf: InputPayload = {
+    moveX: 0,
+    moveY: 0,
+    aimAngle: 0,
+    firing: false,
+    dash: false,
+    reload: false,
+    throwGrenade: false,
+    weapon: 'rifle',
+    seq: 0,
+  };
+  private pausedInputBuf: InputPayload = {
+    moveX: 0,
+    moveY: 0,
+    aimAngle: 0,
+    firing: false,
+    dash: false,
+    reload: false,
+    throwGrenade: false,
+    weapon: 'rifle',
+    seq: 0,
+  };
+  private emptyRemoteInputBuf: InputPayload = {
+    moveX: 0,
+    moveY: 0,
+    aimAngle: 0,
+    firing: false,
+    dash: false,
+    reload: false,
+    throwGrenade: false,
+    weapon: 'rifle',
+    seq: 0,
+  };
+  private renderState: RenderState = {
+    mapId: 'neon',
+    quality: 'medium',
+    players: [],
+    localId: 'local',
+    projectiles: [],
+    grenades: [],
+    beams: [],
+    pickups: [],
+    crates: [],
+    lavaPools: [],
+    boostPads: [],
+    meteors: [],
+    supplyDrops: [],
+    activeChaos: null,
+    particles: [],
+    floatingTexts: [],
+    zone: this.zone,
+    time: 0,
+    cameraX: ARENA_WIDTH / 2,
+    cameraY: ARENA_HEIGHT / 2,
+    zoom: 0.85,
+    shakeX: 0,
+    shakeY: 0,
+    autoAimTargetId: null,
+    damageFlash: 0,
+    outsideZone: false,
+    hitMarkerTimer: 0,
+    hitMarkerKill: false,
+    dirDamage: [],
+    safeLeft: 0,
+    safeTop: 0,
+  };
 
   constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
     this.canvas = canvas;
@@ -375,8 +465,13 @@ export class GameEngine {
     if (this.rafId !== null) return;
     this.lastFrameTime = performance.now();
     const loop = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      const rawDt = (now - this.lastFrameTime) / 1000;
       this.lastFrameTime = now;
+      if (typeof document !== 'undefined' && document.hidden) {
+        this.rafId = requestAnimationFrame(loop);
+        return;
+      }
+      const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
       this.update(dt);
       this.render();
       this.rafId = requestAnimationFrame(loop);
@@ -394,11 +489,38 @@ export class GameEngine {
     gameAudio.stopMusic();
   }
 
-  public resize(): void {
+  public setGraphicsQuality(quality: GraphicsQuality): void {
+    if (this.quality === quality) return;
+    this.quality = quality;
+    gameAudio.setLowPower(quality === 'low');
+    const maxP = this.getMaxParticles();
+    if (this.particles.length > maxP) {
+      this.particles.length = maxP;
+    }
+    this.resize(true);
+  }
+
+  private getMaxParticles(): number {
+    return this.quality === 'low' ? 45 : this.quality === 'medium' ? 100 : 180;
+  }
+
+  private computeTargetDpr(): number {
+    const raw = window.devicePixelRatio || 1;
+    if (this.quality === 'low') return 1;
+    if (this.quality === 'medium') return Math.min(raw, this.localDevice === 'mob' ? 1.25 : 1.5);
+    return Math.min(raw, 1.5);
+  }
+
+  public resize(force = false): void {
     const rect = this.canvas.parentElement?.getBoundingClientRect();
-    const w = Math.max(320, rect?.width || window.innerWidth);
-    const h = Math.max(320, rect?.height || window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(320, Math.round(rect?.width || window.innerWidth));
+    const h = Math.max(320, Math.round(rect?.height || window.innerHeight));
+    const dpr = this.computeTargetDpr();
+    if (!force && w === this.viewWidth && h === this.viewHeight && dpr === this.currentDpr) {
+      return;
+    }
+
+    this.currentDpr = dpr;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
     this.canvas.style.width = `${w}px`;
@@ -407,7 +529,7 @@ export class GameEngine {
     this.viewWidth = w;
     this.viewHeight = h;
 
-    // Measure CSS safe-area insets so canvas top-left radar avoids phone notches
+    // Measure CSS safe-area insets only when viewport dimensions actually change
     const probe = document.createElement('div');
     probe.style.cssText =
       'position:fixed;left:env(safe-area-inset-left);top:env(safe-area-inset-top);width:0;height:0;visibility:hidden;pointer-events:none;';
@@ -586,8 +708,31 @@ export class GameEngine {
     this.touchFiring = firing;
     if (active) {
       this.mouseActive = false;
+      this.touchAimHoldTimer = 2.4;
       if (Math.hypot(dx, dy) > 0.16) this.lastAimAngle = Math.atan2(dy, dx);
     }
+  }
+
+  public setTouchAimVector(active: boolean, dx: number, dy: number): void {
+    this.touchAimActive = active;
+    this.touchAimX = dx;
+    this.touchAimY = dy;
+    if (active) {
+      this.mouseActive = false;
+      this.touchAimHoldTimer = 2.4;
+      if (Math.hypot(dx, dy) > 0.12) {
+        this.lastAimAngle = Math.atan2(dy, dx);
+      }
+    }
+  }
+
+  public setTouchFiring(firing: boolean): void {
+    if (firing) {
+      gameAudio.unlock();
+      this.mouseActive = false;
+      this.touchAimHoldTimer = Math.max(this.touchAimHoldTimer, 1.2);
+    }
+    this.touchFiring = firing;
   }
 
   public triggerTapShot(): void {
@@ -1468,7 +1613,12 @@ export class GameEngine {
     maxSpeed: number,
     kind: Particle['kind']
   ): void {
-    for (let i = 0; i < count; i++) {
+    if (this.quality === 'low' && kind === 'smoke') return;
+    const scale = this.quality === 'low' ? 0.35 : this.quality === 'medium' ? 0.65 : 1;
+    const finalCount = Math.max(1, Math.round(count * scale));
+    const maxP = this.getMaxParticles();
+    for (let i = 0; i < finalCount; i++) {
+      if (this.particles.length >= maxP) break;
       const a = Math.random() * Math.PI * 2;
       const spd = 40 + Math.random() * maxSpeed;
       const life = 0.18 + Math.random() * 0.28;
@@ -1557,27 +1707,38 @@ export class GameEngine {
     const lp = this.players.get(this.localId);
     let aimAngle = this.lastAimAngle;
 
-    if (this.touchAimActive && Math.hypot(this.touchAimX, this.touchAimY) > 0.14) {
+    if (this.touchAimActive && Math.hypot(this.touchAimX, this.touchAimY) > 0.12) {
       aimAngle = Math.atan2(this.touchAimY, this.touchAimX);
+      this.lastAimAngle = aimAngle;
       if (lp) {
         const autoTarget = this.findAutoAimTarget(lp, aimAngle, false);
         this.autoAimTargetId = autoTarget?.id || null;
         if (autoTarget) aimAngle = Math.atan2(autoTarget.y - lp.y, autoTarget.x - lp.x);
       }
-    } else if (this.mouseActive && lp && !this.touchAimActive) {
+    } else if (this.mouseActive && lp && !this.touchAimActive && this.touchAimHoldTimer <= 0) {
       const wx = this.cameraX + (this.mouseScreenX - this.viewWidth / 2) / this.zoom;
       const wy = this.cameraY + (this.mouseScreenY - this.viewHeight / 2) / this.zoom;
       aimAngle = Math.atan2(wy - lp.y, wx - lp.x);
       this.lastAimAngle = aimAngle;
       this.autoAimTargetId = null;
     } else if (lp) {
-      const refAngle = Math.hypot(moveX, moveY) > 0.2 ? Math.atan2(moveY, moveX) : this.lastAimAngle;
-      const autoTarget = this.findAutoAimTarget(lp, refAngle, this.tapShotQueued || this.grenadeQueued);
+      const holdAim = this.touchAimHoldTimer > 0 || this.touchAimActive;
+      const refAngle =
+        holdAim || Math.hypot(moveX, moveY) <= 0.2
+          ? this.lastAimAngle
+          : Math.atan2(moveY, moveX);
+      const autoTarget = this.findAutoAimTarget(
+        lp,
+        refAngle,
+        this.tapShotQueued || this.grenadeQueued
+      );
       this.autoAimTargetId = autoTarget?.id || null;
-      if ((this.tapShotQueued || this.grenadeQueued) && autoTarget) {
+      if ((this.tapShotQueued || this.grenadeQueued || this.touchFiring) && autoTarget) {
         aimAngle = Math.atan2(autoTarget.y - lp.y, autoTarget.x - lp.x);
-        this.lastAimAngle = aimAngle;
-      } else if (Math.hypot(moveX, moveY) > 0.2 && !this.touchAimActive) {
+        if (this.tapShotQueued || this.grenadeQueued) {
+          this.lastAimAngle = aimAngle;
+        }
+      } else if (Math.hypot(moveX, moveY) > 0.2 && !holdAim) {
         aimAngle = Math.atan2(moveY, moveX);
         this.lastAimAngle = aimAngle;
       }
@@ -1592,21 +1753,23 @@ export class GameEngine {
     this.reloadQueued = false;
     this.grenadeQueued = false;
 
-    return {
-      moveX,
-      moveY,
-      aimAngle,
-      firing,
-      dash,
-      reload,
-      throwGrenade,
-      weapon: this.localWeapon,
-      seq: ++this.seq,
-    };
+    this.localInputBuf.moveX = moveX;
+    this.localInputBuf.moveY = moveY;
+    this.localInputBuf.aimAngle = aimAngle;
+    this.localInputBuf.firing = firing;
+    this.localInputBuf.dash = dash;
+    this.localInputBuf.reload = reload;
+    this.localInputBuf.throwGrenade = throwGrenade;
+    this.localInputBuf.weapon = this.localWeapon;
+    this.localInputBuf.seq = ++this.seq;
+    return this.localInputBuf;
   }
 
   private update(dt: number): void {
     this.time += dt;
+    if (this.touchAimHoldTimer > 0 && !this.touchAimActive && !this.touchFiring) {
+      this.touchAimHoldTimer = Math.max(0, this.touchAimHoldTimer - dt);
+    }
 
     if (this.phase === 'LOBBY' || this.phase === 'STAGING') {
       this.cameraX = ARENA_WIDTH / 2 + Math.sin(this.time * 0.22) * 180;
@@ -1625,19 +1788,15 @@ export class GameEngine {
         return;
       }
 
-      const localInput = this.paused
-        ? {
-            moveX: 0,
-            moveY: 0,
-            aimAngle: this.lastAimAngle,
-            firing: false,
-            dash: false,
-            reload: false,
-            throwGrenade: false,
-            weapon: this.localWeapon,
-            seq: ++this.seq,
-          }
-        : this.buildLocalInput();
+      let localInput: InputPayload;
+      if (this.paused) {
+        this.pausedInputBuf.aimAngle = this.lastAimAngle;
+        this.pausedInputBuf.weapon = this.localWeapon;
+        this.pausedInputBuf.seq = ++this.seq;
+        localInput = this.pausedInputBuf;
+      } else {
+        localInput = this.buildLocalInput();
+      }
 
       if (this.role === 'guest') {
         this.inputSendAccum += dt;
@@ -1673,7 +1832,12 @@ export class GameEngine {
           proj.prevY = proj.y;
           proj.x += proj.vx * dt;
           proj.y += proj.vy * dt;
-          if (proj.weapon === 'rocket' && Math.random() < 0.7) {
+          if (
+            proj.weapon === 'rocket' &&
+            this.quality !== 'low' &&
+            this.particles.length < this.getMaxParticles() &&
+            Math.random() < 0.6
+          ) {
             this.particles.push({
               x: proj.x,
               y: proj.y,
@@ -1722,17 +1886,28 @@ export class GameEngine {
     this.shakeMag = Math.max(0, this.shakeMag - dt * 32);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.6);
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
-    this.dirDamage = this.dirDamage
-      .map((d) => ({ ...d, timer: d.timer - dt }))
-      .filter((d) => d.timer > 0);
-    this.killFeed = this.killFeed.filter((k) => this.time - k.timestamp < 5.0);
+    let ddWrite = 0;
+    for (let i = 0; i < this.dirDamage.length; i++) {
+      const d = this.dirDamage[i];
+      d.timer -= dt;
+      if (d.timer > 0) this.dirDamage[ddWrite++] = d;
+    }
+    this.dirDamage.length = ddWrite;
+
+    let kfWrite = 0;
+    for (let i = 0; i < this.killFeed.length; i++) {
+      const k = this.killFeed[i];
+      if (this.time - k.timestamp < 5.0) this.killFeed[kfWrite++] = k;
+    }
+    this.killFeed.length = kfWrite;
 
     this.updateParticles(dt);
     this.updateBeams(dt);
     this.updateFloatingTexts(dt);
 
+    const hudInterval = this.quality === 'low' ? 0.1 : 0.08;
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.065) {
+    if (this.hudEmitAccum >= hudInterval) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
@@ -1820,8 +1995,9 @@ export class GameEngine {
     }
 
     // Update Supply Drops landing
-    const nextDrops: SupplyDropTelegraph[] = [];
-    for (const sd of this.supplyDrops) {
+    let sdWrite = 0;
+    for (let i = 0; i < this.supplyDrops.length; i++) {
+      const sd = this.supplyDrops[i];
       sd.timer -= dt;
       if (sd.timer <= 0) {
         this.emitGameEvent({ kind: 'explosion', x: sd.x, y: sd.y, radius: 64, color: '#fbbf24' });
@@ -1847,14 +2023,15 @@ export class GameEngine {
           isCrateDrop: true,
         });
       } else {
-        nextDrops.push(sd);
+        this.supplyDrops[sdWrite++] = sd;
       }
     }
-    this.supplyDrops = nextDrops;
+    this.supplyDrops.length = sdWrite;
 
     // Update Meteor Strikes exploding
-    const nextMeteors: MeteorTelegraph[] = [];
-    for (const mt of this.meteors) {
+    let mtWrite = 0;
+    for (let i = 0; i < this.meteors.length; i++) {
+      const mt = this.meteors[i];
       mt.timer -= dt;
       if (mt.timer <= 0) {
         this.emitGameEvent({ kind: 'explosion', x: mt.x, y: mt.y, radius: mt.radius, color: '#f97316' });
@@ -1865,10 +2042,10 @@ export class GameEngine {
           }
         });
       } else {
-        nextMeteors.push(mt);
+        this.meteors[mtWrite++] = mt;
       }
     }
-    this.meteors = nextMeteors;
+    this.meteors.length = mtWrite;
 
     // Update Lava Foundry periodic hazard pools
     this.lavaTickAccum += dt;
@@ -1951,22 +2128,21 @@ export class GameEngine {
 
       if (grantSurvivalXp) this.grantXp(p, 3);
 
-      const input =
-        p.id === this.localId
-          ? localInput
-          : p.isBot
-          ? this.computeSmartBotInput(p, dt)
-          : this.remoteInputs.get(p.id) || {
-              moveX: 0,
-              moveY: 0,
-              aimAngle: p.aimAngle,
-              firing: false,
-              dash: false,
-              reload: false,
-              throwGrenade: false,
-              weapon: p.weapon,
-              seq: 0,
-            };
+      let input: InputPayload;
+      if (p.id === this.localId) {
+        input = localInput;
+      } else if (p.isBot) {
+        input = this.computeSmartBotInput(p, dt);
+      } else {
+        const remote = this.remoteInputs.get(p.id);
+        if (remote) {
+          input = remote;
+        } else {
+          this.emptyRemoteInputBuf.aimAngle = p.aimAngle;
+          this.emptyRemoteInputBuf.weapon = p.weapon;
+          input = this.emptyRemoteInputBuf;
+        }
+      }
 
       if (input.weapon !== p.weapon && WEAPONS[input.weapon] && p.unlockedWeapons.includes(input.weapon)) {
         p.weapon = input.weapon;
@@ -2066,7 +2242,10 @@ export class GameEngine {
           p.healingInPod = true;
           const mult = p.heroId === 'medic' ? 1.55 : 1.0;
           p.hp = Math.min(p.maxHp, p.hp + pod.healPerSec * mult * dt);
-          if (Math.random() < dt * 6) {
+          if (
+            this.particles.length < this.getMaxParticles() &&
+            Math.random() < dt * (this.quality === 'low' ? 3 : 6)
+          ) {
             this.particles.push({
               x: p.x + (Math.random() - 0.5) * 26,
               y: p.y + (Math.random() - 0.5) * 26,
@@ -2180,7 +2359,12 @@ export class GameEngine {
         }
       });
     }
-    this.pickups = this.pickups.filter((pk) => !(pk.isCrateDrop && !pk.active));
+    let pkWrite = 0;
+    for (let i = 0; i < this.pickups.length; i++) {
+      const pk = this.pickups[i];
+      if (!(pk.isCrateDrop && !pk.active)) this.pickups[pkWrite++] = pk;
+    }
+    this.pickups.length = pkWrite;
 
     // Supply Crates
     for (const c of this.crates) {
@@ -2192,8 +2376,9 @@ export class GameEngine {
     }
 
     // Bouncing Grenades
-    const nextGrenades: GrenadeEntity[] = [];
-    for (const g of this.grenades) {
+    let gWrite = 0;
+    for (let i = 0; i < this.grenades.length; i++) {
+      const g = this.grenades[i];
       g.fuse -= dt;
       g.rotation += (Math.hypot(g.vx, g.vy) * 0.02 + 2) * dt;
       g.vz -= 680 * dt;
@@ -2245,23 +2430,30 @@ export class GameEngine {
         this.triggerSplashExplosion(g.x, g.y, g.splashRadius, g.damage, g.ownerId, 'grenade', '#fb7185');
         continue;
       }
-      nextGrenades.push(g);
+      this.grenades[gWrite++] = g;
     }
-    this.grenades = nextGrenades;
+    this.grenades.length = gWrite;
 
     // Projectiles
-    const nextProjectiles: Projectile[] = [];
-    for (const proj of this.projectiles) {
+    let pWrite = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const proj = this.projectiles[i];
       proj.prevX = proj.x;
       proj.prevY = proj.y;
       proj.x += proj.vx * dt;
       proj.y += proj.vy * dt;
       proj.life -= dt;
 
-      if (proj.weapon === 'rocket' && Math.random() < 0.85) {
+      if (
+        proj.weapon === 'rocket' &&
+        this.quality !== 'low' &&
+        this.particles.length < this.getMaxParticles() &&
+        Math.random() < (this.quality === 'medium' ? 0.55 : 0.8)
+      ) {
+        const pang = Math.atan2(proj.vy, proj.vx);
         this.particles.push({
-          x: proj.x - Math.cos(Math.atan2(proj.vy, proj.vx)) * 14,
-          y: proj.y - Math.sin(Math.atan2(proj.vy, proj.vx)) * 14,
+          x: proj.x - Math.cos(pang) * 14,
+          y: proj.y - Math.sin(pang) * 14,
           vx: (Math.random() - 0.5) * 32,
           vy: (Math.random() - 0.5) * 32,
           size: 7 + Math.random() * 4,
@@ -2322,9 +2514,9 @@ export class GameEngine {
         continue;
       }
 
-      nextProjectiles.push(proj);
+      this.projectiles[pWrite++] = proj;
     }
-    this.projectiles = nextProjectiles;
+    this.projectiles.length = pWrite;
   }
 
   private damageCrate(c: SupplyCrate, dmg: number, ownerId?: string): void {
@@ -2941,36 +3133,43 @@ export class GameEngine {
   }
 
   private updateParticles(dt: number): void {
-    const alive: Particle[] = [];
-    for (const pt of this.particles) {
+    const dragPow = dt * 60;
+    let write = 0;
+    for (let i = 0; i < this.particles.length; i++) {
+      const pt = this.particles[i];
       pt.life -= dt;
       if (pt.life <= 0) continue;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vx *= Math.pow(pt.drag, dt * 60);
-      pt.vy *= Math.pow(pt.drag, dt * 60);
-      alive.push(pt);
+      const damp = Math.pow(pt.drag, dragPow);
+      pt.vx *= damp;
+      pt.vy *= damp;
+      this.particles[write++] = pt;
     }
-    this.particles = alive;
+    this.particles.length = write;
   }
 
   private updateBeams(dt: number): void {
-    this.beams = this.beams.filter((b) => {
+    let write = 0;
+    for (let i = 0; i < this.beams.length; i++) {
+      const b = this.beams[i];
       b.life -= dt;
-      return b.life > 0;
-    });
+      if (b.life > 0) this.beams[write++] = b;
+    }
+    this.beams.length = write;
   }
 
   private updateFloatingTexts(dt: number): void {
-    const alive: FloatingText[] = [];
-    for (const ft of this.floatingTexts) {
+    let write = 0;
+    for (let i = 0; i < this.floatingTexts.length; i++) {
+      const ft = this.floatingTexts[i];
       ft.life -= dt;
       if (ft.life <= 0) continue;
       ft.y += ft.vy * dt;
       ft.vy *= 0.94;
-      alive.push(ft);
+      this.floatingTexts[write++] = ft;
     }
-    this.floatingTexts = alive;
+    this.floatingTexts.length = write;
   }
 
   private render(): void {
@@ -2978,38 +3177,45 @@ export class GameEngine {
     const shakeY = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
     const lp = this.players.get(this.localId);
 
-    this.renderer.render(this.ctx, this.viewWidth, this.viewHeight, {
-      mapId: this.mapId,
-      players: Array.from(this.players.values()),
-      localId: this.localId,
-      projectiles: this.projectiles,
-      grenades: this.grenades,
-      beams: this.beams,
-      pickups: this.pickups,
-      crates: this.crates,
-      lavaPools: this.lavaPools,
-      boostPads: this.boostPads,
-      meteors: this.meteors,
-      supplyDrops: this.supplyDrops,
-      activeChaos: this.activeChaos,
-      particles: this.particles,
-      floatingTexts: this.floatingTexts,
-      zone: this.zone,
-      time: this.time,
-      cameraX: this.cameraX,
-      cameraY: this.cameraY,
-      zoom: this.zoom,
-      shakeX,
-      shakeY,
-      autoAimTargetId: this.phase === 'PLAYING' ? this.autoAimTargetId : null,
-      damageFlash: this.damageFlash,
-      outsideZone: this.phase === 'PLAYING' && !!lp?.alive && !!lp?.outsideZone,
-      hitMarkerTimer: this.hitMarkerTimer,
-      hitMarkerKill: this.hitMarkerKill,
-      dirDamage: this.dirDamage,
-      safeLeft: this.safeLeft,
-      safeTop: this.safeTop,
+    this.playerListCache.length = 0;
+    this.players.forEach((p) => {
+      this.playerListCache.push(p);
     });
+
+    const rs = this.renderState;
+    rs.mapId = this.mapId;
+    rs.quality = this.quality;
+    rs.players = this.playerListCache;
+    rs.localId = this.localId;
+    rs.projectiles = this.projectiles;
+    rs.grenades = this.grenades;
+    rs.beams = this.beams;
+    rs.pickups = this.pickups;
+    rs.crates = this.crates;
+    rs.lavaPools = this.lavaPools;
+    rs.boostPads = this.boostPads;
+    rs.meteors = this.meteors;
+    rs.supplyDrops = this.supplyDrops;
+    rs.activeChaos = this.activeChaos;
+    rs.particles = this.particles;
+    rs.floatingTexts = this.floatingTexts;
+    rs.zone = this.zone;
+    rs.time = this.time;
+    rs.cameraX = this.cameraX;
+    rs.cameraY = this.cameraY;
+    rs.zoom = this.zoom;
+    rs.shakeX = shakeX;
+    rs.shakeY = shakeY;
+    rs.autoAimTargetId = this.phase === 'PLAYING' ? this.autoAimTargetId : null;
+    rs.damageFlash = this.damageFlash;
+    rs.outsideZone = this.phase === 'PLAYING' && !!lp?.alive && !!lp?.outsideZone;
+    rs.hitMarkerTimer = this.hitMarkerTimer;
+    rs.hitMarkerKill = this.hitMarkerKill;
+    rs.dirDamage = this.dirDamage;
+    rs.safeLeft = this.safeLeft;
+    rs.safeTop = this.safeTop;
+
+    this.renderer.render(this.ctx, this.viewWidth, this.viewHeight, rs);
   }
 
   private emitHud(): void {

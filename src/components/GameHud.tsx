@@ -15,12 +15,14 @@ import {
   Zap,
 } from 'lucide-react';
 import { EMOTE_MAP, EMOTE_ORDER, MAPS, PERKS, WEAPONS, WIN_KILLS } from '../game/constants';
-import { DeviceType, EmoteType, HudSnapshot, PerkId } from '../game/types';
+import { DeviceType, EmoteType, GraphicsQuality, HudSnapshot, PerkId } from '../game/types';
 
 interface GameHudProps {
   hud: HudSnapshot;
   muted: boolean;
   showTouchHud: boolean;
+  graphicsQuality: GraphicsQuality;
+  onCycleQuality: () => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
   onLeave: () => void;
@@ -63,6 +65,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   hud,
   muted,
   showTouchHud,
+  graphicsQuality,
+  onCycleQuality,
   onToggleTouchHud,
   onToggleMute,
   onLeave,
@@ -279,6 +283,23 @@ export const GameHud: React.FC<GameHudProps> = ({
               }`}
             >
               <Smile className="h-4 w-4" />
+            </button>
+
+            {/* Graphics Quality Cycle Button */}
+            <button
+              type="button"
+              onClick={onCycleQuality}
+              title={`Graphics Quality: ${graphicsQuality.toUpperCase()} (tap to cycle)`}
+              aria-label={`Graphics quality ${graphicsQuality}`}
+              className={`font-mono-num flex h-9 items-center justify-center rounded-lg px-2 text-[10px] font-bold tracking-wider backdrop-blur-md active:scale-95 lg:h-10 lg:px-2.5 ${
+                graphicsQuality === 'low'
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/45'
+                  : graphicsQuality === 'medium'
+                    ? 'bg-cyan-500/20 text-cyan-300 ring-1 ring-cyan-400/45'
+                    : 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/45'
+              }`}
+            >
+              {graphicsQuality === 'low' ? 'LOW' : graphicsQuality === 'medium' ? 'MED' : 'HIGH'}
             </button>
 
             {/* Touch HUD Toggle (PC/testing convenience) */}

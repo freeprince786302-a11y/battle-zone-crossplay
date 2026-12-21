@@ -8,6 +8,7 @@ import { BASE_WEAPON_ORDER, DASH_COOLDOWN, GRENADE_COOLDOWN, WEAPONS } from './g
 import { GameEngine } from './game/engine';
 import {
   GamePhase,
+  GraphicsQuality,
   HeroId,
   HudSnapshot,
   LobbyMember,
@@ -16,11 +17,30 @@ import {
   PerkId,
 } from './game/types';
 
+const QUALITY_ORDER: GraphicsQuality[] = ['low', 'medium', 'high'];
+
 function detectTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
   return Boolean(
     navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches
   );
+}
+
+function detectDefaultGraphicsQuality(): GraphicsQuality {
+  if (typeof window === 'undefined') return 'medium';
+  try {
+    const saved = localStorage.getItem('bzm_graphics_quality');
+    if (saved === 'low' || saved === 'medium' || saved === 'high') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const lowMemory = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
+  const lowCores =
+    typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
+  if (lowMemory || lowCores) return 'low';
+  if (detectTouchDevice()) return 'medium';
+  return 'high';
 }
 
 async function toggleFullscreenSafe(): Promise<void> {
@@ -130,6 +150,9 @@ export default function App() {
     }
     return 'neon';
   });
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
+    detectDefaultGraphicsQuality()
+  );
   const [connectionStatus, setConnectionStatus] = useState('idle');
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -156,6 +179,7 @@ export default function App() {
       },
     });
     engineRef.current = engine;
+    engine.setGraphicsQuality(graphicsQuality);
     engine.start();
 
     const onResize = () => engine.resize();
@@ -180,6 +204,22 @@ export default function App() {
       }
       return next;
     });
+  };
+
+  const handleQualityChange = (next: GraphicsQuality) => {
+    setGraphicsQuality(next);
+    engineRef.current?.setGraphicsQuality(next);
+    try {
+      localStorage.setItem('bzm_graphics_quality', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCycleQuality = () => {
+    const idx = QUALITY_ORDER.indexOf(graphicsQuality);
+    const next = QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length];
+    handleQualityChange(next);
   };
 
   const handleNameChange = (name: string) => {
@@ -268,6 +308,8 @@ export default function App() {
             connectionError={connectionError}
             muted={muted}
             showTouchHud={showTouchHud}
+            graphicsQuality={graphicsQuality}
+            onQualityChange={handleQualityChange}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
             onRequestFullscreen={() => void toggleFullscreenSafe()}
@@ -290,6 +332,8 @@ export default function App() {
             hud={hud}
             muted={muted}
             showTouchHud={showTouchHud}
+            graphicsQuality={graphicsQuality}
+            onCycleQuality={handleCycleQuality}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
             onLeave={handleLeave}
@@ -310,9 +354,10 @@ export default function App() {
               grenadeCooldown={hud.localGrenadeCooldown}
               grenadeMaxCooldown={hud.localGrenadeMaxCooldown}
               onMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
-              onAim={(active, dx, dy, firing) =>
-                engineRef.current?.setTouchAim(active, dx, dy, firing)
+              onAimVector={(active, dx, dy) =>
+                engineRef.current?.setTouchAimVector(active, dx, dy)
               }
+              onFireChange={(firing) => engineRef.current?.setTouchFiring(firing)}
               onTapShot={() => engineRef.current?.triggerTapShot()}
               onDash={() => engineRef.current?.triggerDash()}
               onReload={() => engineRef.current?.triggerReload()}
