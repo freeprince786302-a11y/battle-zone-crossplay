@@ -1,6 +1,6 @@
 import { PeerDataConnection, PeerInstance } from '../types/peerjs';
 import { ICE_SERVERS, PEER_PREFIX, generateRoomCode } from './constants';
-import { DeviceType, HeroId, NetMessage, NetworkRole } from './types';
+import { DeviceType, HeroId, KillEffectId, NetMessage, NetworkRole, SkinId, TrailId } from './types';
 
 export interface NetworkCallbacks {
   onStatus: (status: string, error?: string) => void;
@@ -169,7 +169,10 @@ export class NetworkManager {
     rawCode: string,
     playerName: string,
     heroId: HeroId,
-    deviceType: DeviceType = 'pc'
+    deviceType: DeviceType = 'pc',
+    skinId: SkinId = 'default',
+    trailId: TrailId = 'default',
+    killEffectId: KillEffectId = 'default'
   ): Promise<boolean> {
     this.destroy();
     this.destroyed = false;
@@ -227,7 +230,15 @@ export class NetworkManager {
           if (this.destroyed) return;
           window.clearTimeout(timeout);
           this.callbacks.onGuestConnected(code, id);
-          this.sendToHost({ type: 'hello', name: playerName, heroId, deviceType });
+          this.sendToHost({
+            type: 'hello',
+            name: playerName,
+            heroId,
+            deviceType,
+            skinId,
+            trailId,
+            killEffectId,
+          });
           if (!settled) {
             settled = true;
             resolve(true);

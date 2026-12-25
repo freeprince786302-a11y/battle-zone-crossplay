@@ -776,7 +776,15 @@ export class GameEngine {
   public async joinRoom(code: string, name: string, heroId: HeroId): Promise<boolean> {
     gameAudio.unlock();
     this.setProfile(name, heroId);
-    return this.net.joinRoom(code, this.localName, this.localHeroId, this.localDevice);
+    return this.net.joinRoom(
+      code,
+      this.localName,
+      this.localHeroId,
+      this.localDevice,
+      this.localSkinId,
+      this.localTrailId,
+      this.localKillEffectId
+    );
   }
 
   public startPracticeMatch(
