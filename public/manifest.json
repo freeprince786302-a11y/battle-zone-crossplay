@@ -1,15 +1,15 @@
 {
   "id": "/",
-  "name": "Battle Zone Crossplay",
-  "short_name": "BattleZone",
-  "description": "Cross-platform multiplayer arena shooter for PC and mobile.",
+  "name": "Jhoota Kaun?",
+  "short_name": "JhootaKaun",
+  "description": "3 se 8 doston ke liye mazedaar Roman Urdu party game!",
   "start_url": "/",
   "scope": "/",
-  "display": "fullscreen",
-  "orientation": "landscape",
-  "background_color": "#090d16",
-  "theme_color": "#090d16",
-  "categories": ["games", "action"],
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#17112b",
+  "theme_color": "#1e1338",
+  "categories": ["games", "social", "entertainment"],
   "icons": [
     {
       "src": "/icons/icon-192.png",

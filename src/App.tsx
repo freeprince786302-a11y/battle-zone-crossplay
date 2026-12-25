@@ -1,931 +1,466 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { GameHud } from './components/GameHud';
-import { LobbyScreen } from './components/LobbyScreen';
-import { TouchControls } from './components/TouchControls';
-import { TutorialOverlay, TutorialProgress } from './components/TutorialOverlay';
-import type { MatchRewardsBanner } from './components/VictoryScreen';
-import { gameAudio } from './game/audio';
-import {
-  BASE_WEAPON_ORDER,
-  DASH_COOLDOWN,
-  GRENADE_COOLDOWN,
-  HEROES,
-  ROOM_ALPHABET,
-  WEAPONS,
-} from './game/constants';
-
-const ProfileModal = lazy(() =>
-  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
-);
-const SettingsModal = lazy(() =>
-  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-);
-const VictoryScreen = lazy(() =>
-  import('./components/VictoryScreen').then((m) => ({ default: m.VictoryScreen }))
-);
-import { GameEngine } from './game/engine';
-import { setHapticsEnabled } from './game/haptics';
-import {
-  ProgressionData,
-  claimDailyQuest,
-  loadProgression,
-  recordMatchResult,
-  selectOrBuyCosmetic,
-} from './game/progression';
-import { GameSettings, getShakeScale, loadSettings, saveSettings } from './game/settings';
-import { useIsPortrait } from './game/viewport';
-import {
-  BotDifficulty,
-  GamePhase,
-  GraphicsQuality,
-  HeroId,
-  HudSnapshot,
-  LobbyMember,
-  MapId,
-  MatchMode,
-  MutatorId,
-  NetworkRole,
-  PerkId,
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
+import { GameView } from './components/GameView';
+import { HomeScreen } from './components/HomeScreen';
+import { LobbyView } from './components/LobbyView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { PartyNetwork, sanitizeRoomCode, type NetworkStatus } from './game/network';
+import { PartyHostController } from './game/partyHost';
+import { partySound } from './game/sound';
+import { AVATARS, type CategorySelection } from './game/words';
+import type {
+  GuessOptionsPayload,
+  HostMessage,
+  PrivateRolePayload,
+  PublicGameState,
+  ReactionBurst,
 } from './game/types';
 
-const QUALITY_ORDER: GraphicsQuality[] = ['low', 'medium', 'high'];
-const VALID_HEROES: HeroId[] = ['commando', 'cyborg', 'shadow', 'medic', 'pyro', 'volt'];
-const VALID_MAPS: MapId[] = ['neon', 'lava', 'space', 'cyber', 'sky'];
-const VALID_MODES: MatchMode[] = ['ffa', 'tdm', 'koth', 'last_stand', 'gun_game', 'zombie'];
-const VALID_MUTATORS: MutatorId[] = [
-  'none',
-  'random',
-  'one_shot',
-  'bouncing',
-  'double_speed',
-  'vampire_all',
-  'black_hole',
-];
+const SESSION_KEY = 'jhoota_kaun_session_v1';
+const PROFILE_KEY = 'jhoota_kaun_profile_v1';
 
-function detectTouchDevice(): boolean {
-  if (typeof window === 'undefined') return false;
-  return Boolean(
-    navigator.maxTouchPoints > 0 || window.matchMedia?.('(pointer: coarse)').matches
-  );
-}
-
-function detectDefaultGraphicsQuality(): GraphicsQuality {
-  if (typeof window === 'undefined') return 'medium';
+function getOrCreateSessionId(): string {
   try {
-    const saved = localStorage.getItem('bzm_graphics_quality');
-    if (saved === 'low' || saved === 'medium' || saved === 'high') return saved;
+    const existing = window.localStorage.getItem(SESSION_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const id = `p-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`;
+    window.localStorage.setItem(SESSION_KEY, id);
+    return id;
   } catch {
-    // ignore storage errors
+    return `p-${Math.random().toString(36).slice(2, 10)}`;
   }
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const lowMemory = typeof nav.deviceMemory === 'number' && nav.deviceMemory <= 4;
-  const lowCores =
-    typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 4;
-  if (lowMemory || lowCores) return 'low';
-  if (detectTouchDevice()) return 'medium';
-  return 'high';
 }
 
-async function toggleFullscreenSafe(): Promise<void> {
+function loadProfile(): { name: string; avatarId: string; muted: boolean } {
   try {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen?.();
-      return;
-    }
-    const docEl = document.documentElement as HTMLElement & {
-      webkitRequestFullscreen?: () => Promise<void>;
+    const raw = window.localStorage.getItem(PROFILE_KEY);
+    if (!raw) return { name: '', avatarId: AVATARS[0].id, muted: false };
+    const parsed = JSON.parse(raw) as Partial<{ name: string; avatarId: string; muted: boolean }>;
+    return {
+      name: typeof parsed.name === 'string' ? parsed.name.slice(0, 14) : '',
+      avatarId: typeof parsed.avatarId === 'string' ? parsed.avatarId : AVATARS[0].id,
+      muted: parsed.muted === true,
     };
-    if (docEl.requestFullscreen) {
-      await docEl.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
-    } else if (docEl.webkitRequestFullscreen) {
-      await docEl.webkitRequestFullscreen();
-    }
   } catch {
-    // Fullscreen may be blocked in embedded previews or unsupported browsers
+    return { name: '', avatarId: AVATARS[0].id, muted: false };
   }
 }
 
-const INITIAL_HUD: HudSnapshot = {
-  phase: 'LOBBY',
-  mapId: 'neon',
-  matchMode: 'ffa',
-  mutator: 'none',
-  localId: 'local',
-  roomCode: '',
-  role: 'none',
-  winnerId: null,
-  winnerTeam: null,
-  teamKills: [0, 0],
-  kothOwnerTeam: null,
-  kothContested: false,
-  zombieWave: 0,
-  zombiesRemaining: 0,
-  matchTime: 0,
-  matchAwards: [],
-  hasReplay: false,
-  replaying: false,
-  players: [],
-  localHeroId: 'commando',
-  localWeapon: 'rifle',
-  localUnlockedWeapons: [...BASE_WEAPON_ORDER],
-  localMag: WEAPONS.rifle.magSize,
-  localMagMax: WEAPONS.rifle.magSize,
-  localReserve: WEAPONS.rifle.reserveMax,
-  localReloading: false,
-  localReloadProgress: 0,
-  localDashCooldown: 0,
-  localDashMaxCooldown: DASH_COOLDOWN,
-  localAbilityCooldown: 0,
-  localAbilityMaxCooldown: HEROES.commando.abilityCooldown,
-  localUltCharge: 0,
-  localGrenadeCooldown: 0,
-  localGrenadeMaxCooldown: GRENADE_COOLDOWN,
-  localComebackActive: false,
-  localHp: 100,
-  localMaxHp: 100,
-  localShield: 25,
-  localMaxShield: 50,
-  localXp: 0,
-  localNextLevelXp: 60,
-  localLevel: 1,
-  localPerks: [],
-  localPendingPerkChoices: [],
-  localAlive: true,
-  localRespawnTimer: 0,
-  localKills: 0,
-  localOutsideZone: false,
-  zoneRadius: 900,
-  zoneStage: 1,
-  activeChaos: null,
-  announcement: null,
-  killFeed: [],
-};
+function saveProfile(name: string, avatarId: string, muted: boolean): void {
+  try {
+    window.localStorage.setItem(PROFILE_KEY, JSON.stringify({ name, avatarId, muted }));
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export default function App() {
-  const isPortrait = useIsPortrait();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<GameEngine | null>(null);
+  const sessionIdRef = useRef<string>(getOrCreateSessionId());
+  const netRef = useRef<PartyNetwork | null>(null);
+  const hostRef = useRef<PartyHostController | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const prevPhaseRef = useRef<string>('LOBBY');
 
-  const [phase, setPhase] = useState<GamePhase>('LOBBY');
-  const [role, setRole] = useState<NetworkRole>('none');
-  const [roomCode, setRoomCode] = useState('');
-  const [members, setMembers] = useState<LobbyMember[]>([]);
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [progression, setProgression] = useState<ProgressionData>(() => loadProgression());
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
-  const [tutorialProgress, setTutorialProgress] = useState<TutorialProgress>({
-    moved: false,
-    fired: false,
-    dashed: false,
-    ability: false,
-  });
-  const [lastRewards, setLastRewards] = useState<MatchRewardsBanner | null>(null);
-  const [isOnline, setIsOnline] = useState(() =>
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
-  const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
-  const [initialJoinCode] = useState<string>(() => {
-    if (typeof window === 'undefined') return '';
+  const initialProfile = useRef(loadProfile()).current;
+  const [name, setName] = useState(initialProfile.name);
+  const [avatarId, setAvatarId] = useState(initialProfile.avatarId);
+  const [muted, setMuted] = useState(initialProfile.muted);
+  const [joinCode, setJoinCode] = useState(() => {
     try {
-      const raw = new URLSearchParams(window.location.search).get('room') || '';
-      const clean = raw
-        .toUpperCase()
-        .split('')
-        .filter((ch) => ROOM_ALPHABET.includes(ch))
-        .join('')
-        .slice(0, 4);
-      return clean.length === 4 ? clean : '';
+      const param = new URLSearchParams(window.location.search).get('room') ?? '';
+      return sanitizeRoomCode(param);
     } catch {
       return '';
     }
   });
 
-  const [showTouchHud, setShowTouchHud] = useState<boolean>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_touch_hud');
-      if (saved === 'on') return true;
-      if (saved === 'off') return false;
-    } catch {
-      // ignore
-    }
-    return detectTouchDevice();
-  });
-  const [playerName, setPlayerName] = useState(() => {
-    try {
-      return localStorage.getItem('bzm_player_name') || 'Vanguard';
-    } catch {
-      return 'Vanguard';
-    }
-  });
-  const [selectedHero, setSelectedHero] = useState<HeroId>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_hero_id') as HeroId | null;
-      if (saved && VALID_HEROES.includes(saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return 'commando';
-  });
-  const [selectedMap, setSelectedMap] = useState<MapId>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_map_id') as MapId | null;
-      if (saved && VALID_MAPS.includes(saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return 'neon';
-  });
-  const [matchMode, setMatchMode] = useState<MatchMode>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_match_mode') as MatchMode | null;
-      if (saved && VALID_MODES.includes(saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return 'ffa';
-  });
-  const [mutator, setMutator] = useState<MutatorId>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_mutator') as MutatorId | null;
-      if (saved && VALID_MUTATORS.includes(saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return 'none';
-  });
-  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>(() => {
-    try {
-      const saved = localStorage.getItem('bzm_bot_diff');
-      if (saved === 'easy' || saved === 'normal' || saved === 'hard') return saved;
-    } catch {
-      // ignore
-    }
-    return 'normal';
-  });
-  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>(() =>
-    detectDefaultGraphicsQuality()
-  );
-  const [connectionStatus, setConnectionStatus] = useState('idle');
-  const [connectionError, setConnectionError] = useState<string | null>(null);
-  const [muted, setMuted] = useState(false);
+  const [netStatus, setNetStatus] = useState<NetworkStatus>('idle');
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [isHost, setIsHost] = useState(false);
+  const [publicState, setPublicState] = useState<PublicGameState | null>(null);
+  const [privateRole, setPrivateRole] = useState<PrivateRolePayload | null>(null);
+  const [guessOptions, setGuessOptions] = useState<GuessOptionsPayload | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [reactions, setReactions] = useState<ReactionBurst[]>([]);
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+    partySound.setMuted(muted);
+    saveProfile(name, avatarId, muted);
+  }, [name, avatarId, muted]);
 
-    const engine = new GameEngine(canvas, {
-      onHudUpdate: (snap) => {
-        setHud(snap);
-        setPhase((prev) => (prev === snap.phase ? prev : snap.phase));
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
+  }, []);
+
+  const pushReaction = useCallback((burst: ReactionBurst) => {
+    partySound.playPop();
+    setReactions((prev) => [...prev.slice(-3), burst]);
+    window.setTimeout(() => {
+      setReactions((prev) => prev.filter((r) => r.id !== burst.id));
+    }, 2100);
+  }, []);
+
+  const cleanupRoom = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    hostRef.current?.destroy();
+    hostRef.current = null;
+    netRef.current?.destroy();
+    netRef.current = null;
+    setPublicState(null);
+    setPrivateRole(null);
+    setGuessOptions(null);
+    setActiveRoomCode(null);
+    setIsHost(false);
+    setNetStatus('idle');
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      cleanupRoom();
+    };
+  }, [cleanupRoom]);
+
+  // Play crisp phase transition sound effects
+  useEffect(() => {
+    const curr = publicState?.phase ?? 'LOBBY';
+    if (curr !== prevPhaseRef.current) {
+      if (curr === 'ROLE_REVEAL') partySound.playFlip();
+      else if (curr === 'CLUES') partySound.playPop();
+      else if (curr === 'GUESS') partySound.playCaught();
+      else if (curr === 'RESULTS') {
+        const jhootaWon = publicState?.lastResult?.winner === 'jhoota';
+        if (jhootaWon) partySound.playEscape();
+        else partySound.playWin();
+      } else if (curr === 'FINAL') partySound.playWin();
+      prevPhaseRef.current = curr;
+    }
+  }, [publicState?.phase, publicState?.lastResult?.winner]);
+
+  const handleHostIncoming = useCallback((msg: HostMessage) => {
+    switch (msg.type) {
+      case 'public_state':
+        setPublicState(msg.state);
+        break;
+      case 'private_role':
+        setPrivateRole(msg.role);
+        break;
+      case 'guess_options':
+        setGuessOptions(msg.payload);
+        break;
+      case 'reaction':
+        pushReaction(msg.burst);
+        break;
+      case 'notice':
+        showToast(msg.text);
+        break;
+    }
+  }, [pushReaction, showToast]);
+
+  const handleCreateRoom = useCallback(async () => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setErrorText('Pehle apna naam likho!');
+      return;
+    }
+    setErrorText(null);
+    cleanupRoom();
+
+    const net = new PartyNetwork({
+      onStatus: (status, msg) => {
+        setNetStatus(status);
+        if (status === 'error' && msg) setErrorText(msg);
       },
-      onLobbyUpdate: (
-        nextMembers,
-        nextPhase,
-        nextCode,
-        nextRole,
-        nextMapId,
-        nextMatchMode,
-        nextMutator
-      ) => {
-        setMembers(nextMembers);
-        setPhase(nextPhase);
-        setRoomCode(nextCode);
-        setRole(nextRole);
-        setSelectedMap(nextMapId);
-        setMatchMode(nextMatchMode);
-        setMutator(nextMutator);
+      onData: (peerId, data) => {
+        hostRef.current?.handleClientMessage(peerId, data);
       },
-      onConnectionStatus: (status, err) => {
-        setConnectionStatus(status);
-        setConnectionError(err || null);
+      onPeerOpen: () => {
+        partySound.playJoin();
       },
-      onMatchEnd: (summary) => {
-        const res = recordMatchResult({
-          won: summary.won,
-          kills: summary.kills,
-          deaths: summary.deaths,
-          damage: summary.damageDealt,
-          bestStreak: summary.bestStreak,
-          heroId: summary.heroId,
-          mode: summary.mode,
-          zombieWave: summary.zombieWave,
-          railgunKills: summary.isRailgunKills,
-          bossKills: summary.bossKills,
-          abilitiesUsed: summary.abilitiesUsed,
-        });
-        setProgression(res.data);
-        setLastRewards({
-          earnedXp: res.earnedXp,
-          earnedCoins: res.earnedCoins,
-          leveledUp: res.leveledUp,
-          newAchievements: res.newAchievements,
-          winStreak: res.data.winStreak,
-        });
+      onPeerClose: (peerId) => {
+        hostRef.current?.handleGuestDisconnect(peerId);
       },
     });
-    engineRef.current = engine;
-    engine.setGraphicsQuality(graphicsQuality);
-    engine.setBotDifficulty(botDifficulty);
-    engine.setShakeScale(getShakeScale(settings.shakeLevel));
-    engine.setCosmetics(
-      progression.selectedSkin,
-      progression.selectedTrail,
-      progression.selectedKillEffect
-    );
-    engine.start();
+    netRef.current = net;
 
-    let settleTimer: number | undefined;
-    const onResize = () => {
-      engine.resize();
-      window.clearTimeout(settleTimer);
-      settleTimer = window.setTimeout(() => engine.resize(true), 120);
-    };
-    window.addEventListener('resize', onResize);
-    window.addEventListener('orientationchange', onResize);
-    const vv = window.visualViewport;
-    vv?.addEventListener('resize', onResize);
-
-    return () => {
-      window.clearTimeout(settleTimer);
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('orientationchange', onResize);
-      vv?.removeEventListener('resize', onResize);
-      engine.destroy();
-      engineRef.current = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    engineRef.current?.setCosmetics(
-      progression.selectedSkin,
-      progression.selectedTrail,
-      progression.selectedKillEffect
-    );
-  }, [progression.selectedSkin, progression.selectedTrail, progression.selectedKillEffect]);
-
-  useEffect(() => {
-    gameAudio.setSfxVolume(settings.sfxVolume);
-    gameAudio.setMusicVolume(settings.musicVolume);
-    setHapticsEnabled(settings.vibration);
-    engineRef.current?.setShakeScale(getShakeScale(settings.shakeLevel));
-  }, [settings.sfxVolume, settings.musicVolume, settings.vibration, settings.shakeLevel]);
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    const onSwUpdate = (e: Event) => {
-      const worker = (e as CustomEvent<{ worker?: ServiceWorker }>).detail?.worker;
-      if (worker) setUpdateWorker(worker);
-    };
-    const onControllerChange = () => {
-      window.location.reload();
-    };
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('bz-sw-update', onSwUpdate);
-    navigator.serviceWorker?.addEventListener('controllerchange', onControllerChange);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('bz-sw-update', onSwUpdate);
-      navigator.serviceWorker?.removeEventListener('controllerchange', onControllerChange);
-    };
-  }, []);
-
-  const showTutorial = phase === 'PLAYING' && role === 'practice' && !settings.tutorialDone && !hud.replaying;
-
-  const markTutorialStep = useCallback((step: keyof TutorialProgress) => {
-    setTutorialProgress((prev) => (prev[step] ? prev : { ...prev, [step]: true }));
-  }, []);
-
-  useEffect(() => {
-    if (!showTutorial) return;
-    if (
-      tutorialProgress.moved &&
-      tutorialProgress.fired &&
-      tutorialProgress.dashed &&
-      tutorialProgress.ability
-    ) {
-      setSettings((prev) => {
-        const next = { ...prev, tutorialDone: true };
-        saveSettings(next);
-        return next;
-      });
-    }
-  }, [showTutorial, tutorialProgress]);
-
-  useEffect(() => {
-    if (!showTutorial) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      const k = e.key.toLowerCase();
-      if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
-        markTutorialStep('moved');
-      } else if (k === ' ' || k === 'shift') {
-        markTutorialStep('dashed');
-      } else if (k === 'e') {
-        markTutorialStep('ability');
-      }
-    };
-    const onMouseDown = (e: MouseEvent) => {
-      if ((e.target as HTMLElement | null)?.closest('[data-ui-control="true"]')) return;
-      markTutorialStep('fired');
-    };
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('mousedown', onMouseDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('mousedown', onMouseDown);
-    };
-  }, [showTutorial, markTutorialStep]);
-
-  useEffect(() => {
-    engineRef.current?.resize(true);
-  }, [isPortrait]);
-
-  useEffect(() => {
-    if (phase !== 'PLAYING' || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+    const code = await net.createRoom();
+    if (!code) {
+      cleanupRoom();
       return;
     }
 
-    let sentinel: WakeLockSentinel | null = null;
-    let active = true;
-
-    const requestWakeLock = async () => {
-      if (!active || document.hidden) return;
-      try {
-        const next = await navigator.wakeLock.request('screen');
-        if (!active) {
-          void next.release().catch(() => {
-            // Ignore release errors
-          });
-          return;
-        }
-        sentinel = next;
-      } catch {
-        // Ignore wake lock failures (battery saver, unsupported, or denied)
-      }
-    };
-
-    const onVisibilityChange = () => {
-      if (!document.hidden) void requestWakeLock();
-    };
-
-    void requestWakeLock();
-    document.addEventListener('visibilitychange', onVisibilityChange);
-
-    return () => {
-      active = false;
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-      if (sentinel) {
-        void sentinel.release().catch(() => {
-          // Ignore release errors
-        });
-        sentinel = null;
-      }
-    };
-  }, [phase]);
-
-  const handleToggleTouchHud = () => {
-    setShowTouchHud((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem('bzm_touch_hud', next ? 'on' : 'off');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
-  };
-
-  const handleQualityChange = (next: GraphicsQuality) => {
-    setGraphicsQuality(next);
-    engineRef.current?.setGraphicsQuality(next);
-    try {
-      localStorage.setItem('bzm_graphics_quality', next);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleCycleQuality = () => {
-    const idx = QUALITY_ORDER.indexOf(graphicsQuality);
-    const next = QUALITY_ORDER[(idx + 1) % QUALITY_ORDER.length];
-    handleQualityChange(next);
-  };
-
-  const handleNameChange = (name: string) => {
-    setPlayerName(name);
-    try {
-      localStorage.setItem('bzm_player_name', name);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleHeroSelect = (hero: HeroId) => {
-    setSelectedHero(hero);
-    try {
-      localStorage.setItem('bzm_hero_id', hero);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleMapSelect = (map: MapId) => {
-    setSelectedMap(map);
-    engineRef.current?.setMap(map);
-    try {
-      localStorage.setItem('bzm_map_id', map);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleMatchModeChange = (next: MatchMode) => {
-    setMatchMode(next);
-    engineRef.current?.setMatchMode(next);
-    try {
-      localStorage.setItem('bzm_match_mode', next);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleMutatorChange = (next: MutatorId) => {
-    setMutator(next);
-    engineRef.current?.setMutator(next);
-    try {
-      localStorage.setItem('bzm_mutator', next);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleBotDifficultyChange = (next: BotDifficulty) => {
-    setBotDifficulty(next);
-    engineRef.current?.setBotDifficulty(next);
-    try {
-      localStorage.setItem('bzm_bot_diff', next);
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleClaimQuest = (questId: string) => {
-    setProgression(claimDailyQuest(questId));
-  };
-
-  const handleCosmeticAction = (kind: 'skin' | 'trail' | 'killEffect', id: string) => {
-    setProgression(selectOrBuyCosmetic(kind, id));
-  };
-
-  const handleToggleMute = () => {
-    gameAudio.unlock();
-    setMuted(gameAudio.toggleMute());
-  };
-
-  const handleSettingsChange = useCallback((next: GameSettings) => {
-    setSettings(next);
-    saveSettings(next);
-  }, []);
-
-  const handleSkipTutorial = useCallback(() => {
-    setSettings((prev) => {
-      const next = { ...prev, tutorialDone: true };
-      saveSettings(next);
-      return next;
-    });
-  }, []);
-
-  const handleReplayTutorial = useCallback(() => {
-    setTutorialProgress({ moved: false, fired: false, dashed: false, ability: false });
-    setSettings((prev) => {
-      const next = { ...prev, tutorialDone: false };
-      saveSettings(next);
-      return next;
-    });
-    setSettingsOpen(false);
-  }, []);
-
-  const handleCreateRoom = () => {
-    setConnectionError(null);
-    setLastRewards(null);
-    const safeMode = matchMode === 'zombie' ? 'ffa' : matchMode;
-    if (safeMode !== matchMode) setMatchMode(safeMode);
-    void engineRef.current?.createRoom(playerName, selectedHero, selectedMap, safeMode, mutator);
-  };
-
-  const handleJoinRoom = (code: string) => {
-    setConnectionError(null);
-    setLastRewards(null);
-    void engineRef.current?.joinRoom(code, playerName, selectedHero);
-  };
-
-  const handlePractice = () => {
-    setConnectionError(null);
-    setLastRewards(null);
-    engineRef.current?.startPracticeMatch(
-      playerName,
-      selectedHero,
-      selectedMap,
-      matchMode,
-      mutator,
-      botDifficulty
+    const host = new PartyHostController(
+      code,
+      sessionIdRef.current,
+      trimmed,
+      avatarId,
+      {
+        sendToGuest: (peerId, msg) => net.sendToGuest(peerId, msg),
+        broadcast: (msg) => net.broadcast(msg),
+        onLocalPublicState: (st) => setPublicState(st),
+        onLocalPrivateRole: (role) => setPrivateRole(role),
+        onLocalGuessOptions: (opt) => setGuessOptions(opt),
+        onLocalReaction: (burst) => pushReaction(burst),
+        onLocalNotice: (text) => showToast(text),
+      },
     );
-  };
+    hostRef.current = host;
+    setIsHost(true);
+    setActiveRoomCode(code);
+    partySound.playJoin();
+  }, [avatarId, cleanupRoom, name, pushReaction, showToast]);
 
-  const handleStartMatch = () => {
-    setLastRewards(null);
-    engineRef.current?.startHostMatch();
-  };
+  const attemptJoin = useCallback(
+    async (code: string, isReconnect = false) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        setErrorText('Pehle apna naam likho!');
+        return;
+      }
+      const cleanCode = sanitizeRoomCode(code);
+      if (cleanCode.length !== 4) {
+        setErrorText('4 huroof ka sahi code likho!');
+        return;
+      }
+      setErrorText(null);
+      if (!isReconnect) cleanupRoom();
 
-  const handleToggleReady = useCallback(() => {
-    engineRef.current?.toggleReady();
-  }, []);
+      const net = new PartyNetwork({
+        onStatus: (status, msg) => {
+          setNetStatus(status);
+          if (status === 'error' && msg && !isReconnect) setErrorText(msg);
+        },
+        onData: (_peerId, data) => {
+          if (data && typeof data === 'object') {
+            handleHostIncoming(data as HostMessage);
+          }
+        },
+        onPeerClose: () => {
+          setNetStatus('reconnecting');
+          showToast('Connection toot gaya — dobara jur rahe hain...');
+          if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
+          reconnectTimerRef.current = window.setTimeout(() => {
+            void attemptJoin(cleanCode, true).then((ok) => {
+              if (!ok) {
+                setErrorText('Host chala gaya! Naya room banao.');
+                cleanupRoom();
+              }
+            });
+          }, 1800);
+        },
+      });
+      netRef.current = net;
 
-  const handleApplyUpdate = useCallback(() => {
-    if (!updateWorker) return;
-    updateWorker.postMessage({ type: 'SKIP_WAITING' });
-  }, [updateWorker]);
-
-  const handlePlayAgain = () => {
-    setLastRewards(null);
-    engineRef.current?.playAgain();
-  };
-
-  const handleSelectPerk = useCallback((perk: PerkId) => {
-    engineRef.current?.selectPerk(perk);
-  }, []);
-
-  const handleEmote = useCallback((emote: Parameters<GameEngine['triggerEmote']>[0]) => {
-    engineRef.current?.triggerEmote(emote);
-  }, []);
-
-  const handleStopReplay = useCallback(() => {
-    engineRef.current?.stopReplay();
-  }, []);
-
-  const handleTouchMove = useCallback((dx: number, dy: number) => {
-    if (Math.hypot(dx, dy) > 0.25) markTutorialStep('moved');
-    engineRef.current?.setTouchMove(dx, dy);
-  }, [markTutorialStep]);
-
-  const handleTouchAimVector = useCallback((active: boolean, dx: number, dy: number) => {
-    engineRef.current?.setTouchAimVector(active, dx, dy);
-  }, []);
-
-  const handleTouchFireChange = useCallback((firing: boolean) => {
-    if (firing) markTutorialStep('fired');
-    engineRef.current?.setTouchFiring(firing);
-  }, [markTutorialStep]);
-
-  const handleTouchTapShot = useCallback(() => {
-    markTutorialStep('fired');
-    engineRef.current?.triggerTapShot();
-  }, [markTutorialStep]);
-
-  const handleTouchDash = useCallback(() => {
-    markTutorialStep('dashed');
-    engineRef.current?.triggerDash();
-  }, [markTutorialStep]);
-
-  const handleTouchAbility = useCallback(() => {
-    markTutorialStep('ability');
-    engineRef.current?.triggerAbility();
-  }, [markTutorialStep]);
-
-  const handleTouchUlt = useCallback(() => {
-    engineRef.current?.triggerUlt();
-  }, []);
-
-  const handleTouchReload = useCallback(() => {
-    engineRef.current?.triggerReload();
-  }, []);
-
-  const handleTouchGrenade = useCallback(() => {
-    engineRef.current?.triggerGrenade();
-  }, []);
-
-  const handleTouchSwapWeapon = useCallback(() => {
-    engineRef.current?.swapWeapon();
-  }, []);
-
-  const handleLeave = useCallback(() => {
-    setConnectionError(null);
-    setConnectionStatus('idle');
-    setLastRewards(null);
-    engineRef.current?.leaveToLobby();
-  }, []);
-
-  const hasClaimableQuest = progression.dailyQuests.some(
-    (q) => !q.claimed && q.progress >= q.target
+      const ok = await net.joinRoom(cleanCode);
+      if (!ok) {
+        if (!isReconnect) cleanupRoom();
+        return false;
+      }
+      setIsHost(false);
+      setActiveRoomCode(cleanCode);
+      net.sendToHost({
+        type: 'hello',
+        sessionId: sessionIdRef.current,
+        name: trimmed,
+        avatarId,
+      });
+      partySound.playJoin();
+      return true;
+    },
+    [avatarId, cleanupRoom, handleHostIncoming, name, showToast],
   );
 
-  return (
-    <div
-      className={
-        isPortrait
-          ? 'app-rotated bg-[#080e1c]'
-          : 'relative h-[100dvh] w-full overflow-hidden bg-[#080e1c]'
+  const sendAction = useCallback(
+    (msg: Record<string, unknown>) => {
+      if (isHost && hostRef.current) {
+        hostRef.current.handleClientMessage(null, { ...msg, sessionId: sessionIdRef.current });
+      } else if (netRef.current) {
+        netRef.current.sendToHost({ ...msg, sessionId: sessionIdRef.current });
       }
-    >
-      {/* Dedicated Full-Viewport HTML5 Game Canvas */}
-      <canvas ref={canvasRef} className="touch-none-strict block h-full w-full" />
+    },
+    [isHost],
+  );
 
-      {/* Cross-Platform Lobby / Room Staging Overlay */}
-      {(phase === 'LOBBY' || phase === 'STAGING') && (
-        <div className="fixed inset-0 z-30">
-          <LobbyScreen
-            phase={phase}
-            role={role}
-            roomCode={roomCode}
-            localPeerId={hud.localId}
-            initialJoinCode={initialJoinCode}
-            members={members}
-            playerName={playerName}
-            selectedHero={selectedHero}
-            selectedMap={selectedMap}
-            matchMode={matchMode}
-            mutator={mutator}
-            botDifficulty={botDifficulty}
-            accountLevel={progression.level}
-            coins={progression.coins}
-            hasClaimableQuest={hasClaimableQuest}
-            connectionStatus={connectionStatus}
-            connectionError={connectionError}
-            muted={muted}
-            showTouchHud={showTouchHud}
-            graphicsQuality={graphicsQuality}
-            rotated={isPortrait}
-            onQualityChange={handleQualityChange}
-            onToggleTouchHud={handleToggleTouchHud}
-            onToggleMute={handleToggleMute}
-            onRequestFullscreen={() => void toggleFullscreenSafe()}
-            onOpenProfile={() => setProfileOpen(true)}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onNameChange={handleNameChange}
-            onHeroSelect={handleHeroSelect}
-            onMapSelect={handleMapSelect}
-            onMatchModeChange={handleMatchModeChange}
-            onMutatorChange={handleMutatorChange}
-            onBotDifficultyChange={handleBotDifficultyChange}
-            onCreateRoom={handleCreateRoom}
-            onJoinRoom={handleJoinRoom}
-            onStartMatch={handleStartMatch}
-            onToggleReady={handleToggleReady}
-            onPractice={handlePractice}
-            onLeaveRoom={handleLeave}
-          />
+  const getInviteUrl = useCallback(() => {
+    const code = publicState?.roomCode ?? activeRoomCode ?? '';
+    return `${window.location.origin}/?room=${code}`;
+  }, [activeRoomCode, publicState?.roomCode]);
+
+  const handleCopyCode = useCallback(async () => {
+    const code = publicState?.roomCode ?? '';
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast(`Code "${code}" copy ho gaya!`);
+    } catch {
+      showToast(`Room code: ${code}`);
+    }
+  }, [publicState?.roomCode, showToast]);
+
+  const handleShareInvite = useCallback(async () => {
+    const code = publicState?.roomCode ?? '';
+    const url = getInviteUrl();
+    const text = `Aa jao "Jhoota Kaun?" khelte hain! Room Code: ${code}\n${url}`;
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: 'Jhoota Kaun?', text, url });
+        return;
+      }
+    } catch {
+      // Fallback to copy
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Invite link copy ho gaya!');
+    } catch {
+      showToast(`Code bhejo: ${code}`);
+    }
+  }, [getInviteUrl, publicState?.roomCode, showToast]);
+
+  const handleShareFinalResult = useCallback(async () => {
+    const award = publicState?.finalAward;
+    if (!award) return;
+    const text = `"Jhoota Kaun?" ka nateeja!\n👑 ${award.winnerTitle}: ${award.winnerName} (${award.winnerScore} pts)\n😅 ${award.loserTitle}: ${award.loserName} (${award.loserScore} pts)\nAgli baar tum bhi khelna!`;
+    try {
+      if (typeof navigator.share === 'function') {
+        await navigator.share({ title: 'Jhoota Kaun?', text });
+        return;
+      }
+    } catch {
+      // Fallback
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Nateeja copy ho gaya!');
+    } catch {
+      showToast('Screenshot doston ko bhej do!');
+    }
+  }, [publicState?.finalAward, showToast]);
+
+  const handleLeave = useCallback(() => {
+    partySound.playPop();
+    cleanupRoom();
+    setErrorText(null);
+  }, [cleanupRoom]);
+
+  return (
+    <div className="party-bg relative flex min-h-dvh w-full flex-col items-center overflow-x-hidden">
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          role="status"
+          className="animate-pop pointer-events-none fixed top-4 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-2xl border border-amber-300/60 bg-[#1a1133]/95 px-4 py-2 font-display text-xs font-bold text-amber-200 shadow-2xl"
+        >
+          {toast}
         </div>
       )}
 
-      {/* Profile, Loadout Shop, Daily Quests & Achievements Modal */}
-      {profileOpen && (phase === 'LOBBY' || phase === 'STAGING') && (
-        <Suspense fallback={null}>
-          <ProfileModal
-            progression={progression}
-            onClose={() => setProfileOpen(false)}
-            onClaimQuest={handleClaimQuest}
-            onCosmeticAction={handleCosmeticAction}
-          />
-        </Suspense>
-      )}
+      {/* Floating Reaction Bursts */}
+      <div className="pointer-events-none fixed inset-x-0 top-20 z-40" aria-hidden="true">
+        {reactions.map((r, i) => (
+          <div
+            key={r.id}
+            style={{ left: `${28 + ((i * 22) % 46)}%` }}
+            className="animate-reaction fixed flex items-center gap-1.5 rounded-2xl border border-white/20 bg-[#1a1133]/90 px-3 py-1 font-display text-xs font-bold text-white shadow-lg"
+          >
+            <span className="text-lg">{r.emoji}</span>
+            <span>{r.playerName}</span>
+          </div>
+        ))}
+      </div>
 
-      {/* Active Match HUD + Automatic Dual Controls (PC + optional/auto Touch HUD) */}
-      {phase === 'PLAYING' && (
-        <>
-          <GameHud
-            hud={hud}
-            muted={muted}
-            showTouchHud={showTouchHud}
-            graphicsQuality={graphicsQuality}
-            rotated={isPortrait}
-            connectionStatus={connectionStatus}
-            connectionError={connectionError}
-            onCycleQuality={handleCycleQuality}
-            onToggleTouchHud={handleToggleTouchHud}
-            onToggleMute={handleToggleMute}
-            onOpenSettings={() => setSettingsOpen(true)}
+      {/* Main Mobile-First Column */}
+      <main className="safe-area-pad relative z-10 flex min-h-dvh w-full max-w-[460px] flex-col">
+        {/* Compact Header */}
+        <header className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <img
+              src="/icons/icon.svg"
+              alt="Jhoota Kaun?"
+              className="h-9 w-9 shrink-0 rounded-xl shadow-md ring-1 ring-amber-200/30"
+            />
+            <div className="min-w-0">
+              <div className="font-display truncate text-base font-bold text-amber-100">
+                Jhoota Kaun?
+              </div>
+              {publicState && (
+                <div className="text-[10.5px] font-semibold text-purple-200/75 tabular-nums">
+                  Room {publicState.roomCode} · {publicState.players.filter((p) => p.connected).length} online
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              aria-label={muted ? 'Awaaz kholo' : 'Awaaz band karo'}
+              className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/15 bg-white/10 text-amber-100 transition active:scale-95"
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-slate-300" />
+              ) : (
+                <Volume2 className="h-4 w-4 text-amber-300" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Active Screen */}
+        {!publicState ? (
+          <HomeScreen
+            name={name}
+            avatarId={avatarId}
+            joinCode={joinCode}
+            busy={netStatus === 'connecting'}
+            errorText={errorText}
+            onNameChange={setName}
+            onAvatarChange={setAvatarId}
+            onJoinCodeChange={setJoinCode}
+            onCreateRoom={() => void handleCreateRoom()}
+            onJoinRoom={() => void attemptJoin(joinCode)}
+          />
+        ) : publicState.phase === 'LOBBY' ? (
+          <LobbyView
+            state={publicState}
+            isHost={isHost}
+            myId={sessionIdRef.current}
+            onCopyCode={() => void handleCopyCode()}
+            onShareInvite={() => void handleShareInvite()}
+            onSettingsChange={(cat: CategorySelection, rounds: number) =>
+              hostRef.current?.setSettings(cat, rounds)
+            }
+            onStartGame={() => hostRef.current?.startGame()}
             onLeave={handleLeave}
-            onSelectPerk={handleSelectPerk}
-            onEmote={handleEmote}
-            onStopReplay={handleStopReplay}
           />
-          {showTutorial && (
-            <TutorialOverlay
-              progress={tutorialProgress}
-              isTouch={showTouchHud}
-              onSkip={handleSkipTutorial}
-            />
-          )}
-          {showTouchHud && !hud.replaying && (
-            <TouchControls
-              rotated={isPortrait}
-              heroId={hud.localHeroId}
-              weapon={hud.localWeapon}
-              unlockedWeapons={hud.localUnlockedWeapons}
-              mag={hud.localMag}
-              magMax={hud.localMagMax}
-              reserve={hud.localReserve}
-              reloading={hud.localReloading}
-              reloadProgress={hud.localReloadProgress}
-              dashCooldown={hud.localDashCooldown}
-              dashMaxCooldown={hud.localDashMaxCooldown}
-              abilityCooldown={hud.localAbilityCooldown}
-              abilityMaxCooldown={hud.localAbilityMaxCooldown}
-              ultCharge={hud.localUltCharge}
-              grenadeCooldown={hud.localGrenadeCooldown}
-              grenadeMaxCooldown={hud.localGrenadeMaxCooldown}
-              onMove={handleTouchMove}
-              onAimVector={handleTouchAimVector}
-              onFireChange={handleTouchFireChange}
-              onTapShot={handleTouchTapShot}
-              onDash={handleTouchDash}
-              onAbility={handleTouchAbility}
-              onUlt={handleTouchUlt}
-              onReload={handleTouchReload}
-              onGrenade={handleTouchGrenade}
-              onSwapWeapon={handleTouchSwapWeapon}
-            />
-          )}
-        </>
-      )}
-
-      {/* Match Victory / Defeat Overlay */}
-      {phase === 'GAME_OVER' && !hud.replaying && (
-        <Suspense fallback={null}>
-          <VictoryScreen
-            hud={hud}
-            rotated={isPortrait}
-            rewards={lastRewards}
-            onPlayAgain={handlePlayAgain}
-            onWatchReplay={() => engineRef.current?.startReplay()}
-            onBackToLobby={handleLeave}
+        ) : (
+          <GameView
+            state={publicState}
+            myId={sessionIdRef.current}
+            isHost={isHost}
+            privateRole={privateRole}
+            guessOptions={guessOptions}
+            onRoleReady={() => sendAction({ type: 'role_ready' })}
+            onSubmitClue={(word) => sendAction({ type: 'submit_clue', word })}
+            onCastVote={(targetId) => sendAction({ type: 'cast_vote', targetId })}
+            onSubmitGuess={(word) => sendAction({ type: 'submit_guess', word })}
+            onSendReaction={(reactionId) => sendAction({ type: 'send_reaction', reactionId })}
+            onHostAdvance={() => hostRef.current?.forceAdvancePhase()}
+            onPlayAgain={() => hostRef.current?.startGame()}
+            onReturnToLobby={() => hostRef.current?.returnToLobby()}
+            onShareResult={() => void handleShareFinalResult()}
           />
-        </Suspense>
-      )}
-
-      {/* Kill Cam Replay Controls when replaying from VictoryScreen */}
-      {phase === 'GAME_OVER' && hud.replaying && (
-        <div
-          className="pointer-events-auto fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
-          style={{ bottom: 'calc(18px + var(--safe-bottom, 0px))' }}
-          data-ui-control="true"
-        >
-          <span className="flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-cyan-300">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-rose-500" />
-            KILL CAM REPLAY
-          </span>
-          <button
-            type="button"
-            onClick={() => engineRef.current?.stopReplay()}
-            className="flex h-7 items-center rounded-full bg-slate-800 px-3 text-[11px] font-bold text-white hover:bg-slate-700 active:scale-95"
-          >
-            Exit
-          </button>
-        </div>
-      )}
-      {/* Settings Modal (accessible from Lobby and in-match HUD) */}
-      {settingsOpen && (
-        <Suspense fallback={null}>
-          <SettingsModal
-            settings={settings}
-            onChange={handleSettingsChange}
-            onReplayTutorial={handleReplayTutorial}
-            onClose={() => setSettingsOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {/* Subtle Offline Banner (solo modes remain playable via Service Worker cache) */}
-      {!isOnline && (
-        <div
-          className="pointer-events-none fixed left-3 z-50 flex items-center gap-1.5 rounded-lg bg-amber-500/95 px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow-lg"
-          style={{ bottom: 'calc(12px + var(--safe-bottom, 0px))' }}
-        >
-          <span className="h-2 w-2 animate-pulse rounded-full bg-slate-950" />
-          Offline · Solo modes ready
-        </div>
-      )}
-
-      {/* Non-blocking App Update Ready banner (shown outside active matches) */}
-      {updateWorker && phase !== 'PLAYING' && (
-        <div
-          className="pointer-events-auto fixed right-3 z-50 flex items-center gap-2 rounded-xl bg-slate-900/95 px-3 py-2 text-xs font-bold text-cyan-200 ring-1 ring-cyan-400/55 shadow-lg backdrop-blur-md"
-          style={{ bottom: 'calc(12px + var(--safe-bottom, 0px))' }}
-        >
-          <span>Update ready</span>
-          <button
-            type="button"
-            onClick={handleApplyUpdate}
-            className="rounded-lg bg-cyan-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-cyan-300 active:scale-95"
-          >
-            Reload
-          </button>
-        </div>
-      )}
+        )}
+      </main>
     </div>
   );
 }

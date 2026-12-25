@@ -26,7 +26,6 @@ export const PWAInstallButton: React.FC = () => {
       e.preventDefault();
       setDeferredPrompt(e as BeforeInstallPromptEvent);
     };
-
     const onInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
@@ -57,11 +56,10 @@ export const PWAInstallButton: React.FC = () => {
       <button
         type="button"
         onClick={() => void handleInstall()}
-        aria-label="Install app"
-        className="flex h-9 items-center gap-1.5 rounded-lg bg-cyan-400/20 px-2.5 text-[11px] font-bold text-cyan-200 ring-1 ring-cyan-400/50 backdrop-blur-md transition-colors hover:bg-cyan-400/30 active:scale-95 lg:h-10"
+        aria-label="App install karo"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-amber-300/40 bg-amber-400/20 text-amber-200 transition active:scale-95"
       >
-        <Download className="h-3.5 w-3.5 shrink-0" />
-        <span className="hidden sm:inline whitespace-nowrap">Install</span>
+        <Download className="h-4 w-4" />
       </button>
     );
   }
@@ -72,38 +70,39 @@ export const PWAInstallButton: React.FC = () => {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          aria-label="Install on iOS"
-          className="flex h-9 items-center gap-1.5 rounded-lg bg-cyan-400/20 px-2.5 text-[11px] font-bold text-cyan-200 ring-1 ring-cyan-400/50 backdrop-blur-md active:scale-95 lg:h-10"
+          aria-label="Phone pe lagao"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-amber-300/40 bg-amber-400/20 text-amber-200 transition active:scale-95"
         >
-          <Download className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden sm:inline whitespace-nowrap">Install</span>
+          <Download className="h-4 w-4" />
         </button>
 
         {showIOSGuide && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/78 p-4 backdrop-blur-md">
-            <div className="w-full max-w-xs rounded-2xl bg-slate-900 p-5 text-left ring-1 ring-white/15">
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f0a1f]/82 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-xs rounded-3xl border border-white/15 bg-[#2a194d] p-5 text-left shadow-2xl">
               <div className="flex items-center justify-between">
-                <h3 className="font-display text-xl font-bold text-white">Install BattleZone</h3>
+                <h3 className="font-display text-xl font-bold text-amber-200">
+                  Jhoota Kaun? Install
+                </h3>
                 <button
                   type="button"
                   onClick={() => setShowIOSGuide(false)}
-                  aria-label="Close"
-                  className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-800 text-slate-300"
+                  aria-label="Band karo"
+                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <p className="mt-2.5 text-xs leading-relaxed text-slate-300">
-                1. Tap the <strong>Share</strong> button in Safari.
+              <p className="mt-3 text-sm leading-relaxed text-amber-50/90">
+                1. Safari mein <strong>Share</strong> dabao.
                 <br />
-                2. Scroll down and select <strong>Add to Home Screen</strong>.
+                2. <strong>Add to Home Screen</strong> chun lo.
               </p>
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-4 h-10 w-full rounded-xl bg-cyan-400 text-sm font-bold text-slate-950"
+                className="mt-4 h-11 w-full rounded-2xl bg-amber-400 font-display text-base font-bold text-amber-950 shadow-[0_4px_0_#b45309]"
               >
-                Got it
+                Theek Hai
               </button>
             </div>
           </div>

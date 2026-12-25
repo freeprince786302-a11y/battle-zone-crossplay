@@ -1,56 +1,41 @@
 <!doctype html>
-<html lang="en">
+<html lang="ur-Latn">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#090d16" />
+    <meta name="theme-color" content="#1e1338" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="BattleZone" />
+    <meta name="apple-mobile-web-app-title" content="Jhoota Kaun?" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
-    <title>BATTLE ZONE CROSSPLAY</title>
+    <title>Jhoota Kaun?</title>
     <meta
       name="description"
-      content="Cross-platform PC and Mobile 2D top-down multiplayer arena shooter with PeerJS rooms, offline solo play, 6 heroes, 5 maps, 6 game modes, chaos events, and perks."
+      content="3 se 8 doston ke liye mazedaar Roman Urdu party game! Ek lafz, ek jhoota — dosto mein se jhoota pakro!"
     />
-    <meta property="og:title" content="BATTLE ZONE CROSSPLAY" />
+    <meta property="og:title" content="Jhoota Kaun?" />
     <meta
       property="og:description"
-      content="Cross-platform PC and Mobile 2D top-down multiplayer arena shooter with PeerJS rooms, offline solo play, 6 heroes, 5 maps, 6 game modes, chaos events, and perks."
+      content="3 se 8 doston ke liye mazedaar Roman Urdu party game! Ek lafz, ek jhoota — dosto mein se jhoota pakro!"
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
       rel="stylesheet"
     />
-    <script>
-      window.__loadPeerFallback = function () {
-        if (window.Peer || document.getElementById('peerjs-fallback')) return;
-        var s = document.createElement('script');
-        s.id = 'peerjs-fallback';
-        s.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
-        s.async = true;
-        document.head.appendChild(s);
-      };
-    </script>
-    <script
-      src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
-      defer
-      onerror="window.__loadPeerFallback()"
-      onload="if(!window.Peer)window.__loadPeerFallback()"
-    ></script>
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
   </head>
-  <body class="bg-[#080e1c] text-slate-100 antialiased selection:bg-cyan-400/30">
+  <body class="bg-[#17112b] text-[#fffbeb] antialiased selection:bg-amber-400/30">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

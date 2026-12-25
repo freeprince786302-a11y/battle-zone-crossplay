@@ -1,31 +1,30 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Barlow Condensed", system-ui, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, monospace;
-}
-
-:root {
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
-  --safe-left: env(safe-area-inset-left, 0px);
+  --font-display: "Fredoka", system-ui, -apple-system, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
 }
 
 @layer base {
   html,
   body,
   #root {
+    min-height: 100dvh;
     width: 100%;
-    height: 100%;
     margin: 0;
     padding: 0;
-    overflow: hidden;
-    background-color: #080e1c;
     font-family: var(--font-sans);
-    overscroll-behavior: none;
+    background-color: #17112b;
+    color: #fffbeb;
+    overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  button {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
   }
 }
 
@@ -33,126 +32,76 @@
   font-family: var(--font-display);
 }
 
-.font-mono-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+/* Vibrant plum-indigo party night backdrop */
+.party-bg {
+  background:
+    radial-gradient(circle at 14% 12%, rgba(251, 113, 133, 0.22) 0%, transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(251, 191, 36, 0.18) 0%, transparent 36%),
+    radial-gradient(circle at 50% 94%, rgba(52, 211, 153, 0.12) 0%, transparent 42%),
+    linear-gradient(165deg, #1b1133 0%, #261646 52%, #150e29 100%);
 }
 
-.touch-none-strict {
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-touch-callout: none;
+.safe-area-pad {
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
 }
 
-.pt-safe {
-  padding-top: max(0.5rem, var(--safe-top));
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.9) translateY(10px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
 }
 
-.pb-safe {
-  padding-bottom: max(0.5rem, var(--safe-bottom));
+.animate-pop {
+  animation: popIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.pl-safe {
-  padding-left: max(0.5rem, var(--safe-left));
+@keyframes stampIn {
+  0% { opacity: 0; transform: scale(1.6) rotate(-12deg); }
+  65% { opacity: 1; transform: scale(0.95) rotate(-3deg); }
+  100% { opacity: 1; transform: scale(1) rotate(-2deg); }
 }
 
-.pr-safe {
-  padding-right: max(0.5rem, var(--safe-right));
+.animate-stamp {
+  animation: stampIn 0.42s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.app-rotated {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100dvh;
-  height: 100dvw;
-  transform-origin: top left;
-  transform: translateX(100dvw) rotate(90deg);
-  overflow: hidden;
-  --safe-top: env(safe-area-inset-right, 0px);
-  --safe-right: env(safe-area-inset-bottom, 0px);
-  --safe-bottom: env(safe-area-inset-left, 0px);
-  --safe-left: env(safe-area-inset-top, 0px);
+@keyframes floatReaction {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.75); }
+  15% { opacity: 1; transform: translate(-50%, 0) scale(1.06); }
+  80% { opacity: 1; transform: translate(-50%, -34px) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -62px) scale(0.9); }
 }
 
-@keyframes subtlePulse {
-  0%, 100% { opacity: 0.72; }
-  50% { opacity: 1; }
+.animate-reaction {
+  animation: floatReaction 2s ease-out forwards;
 }
 
-@keyframes damageVignette {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 0.75; }
+@keyframes confettiDrop {
+  0% { opacity: 1; transform: translateY(-16px) rotate(0deg) scale(1); }
+  100% { opacity: 0; transform: translateY(220px) rotate(260deg) scale(0.7); }
 }
 
-@keyframes feedSlideIn {
-  0% { opacity: 0; transform: translateY(-6px); }
-  100% { opacity: 1; transform: translateY(0); }
+.animate-confetti {
+  animation: confettiDrop 1.8s ease-in forwards;
 }
 
-.animate-low-hp {
-  animation: damageVignette 0.9s ease-in-out infinite;
+@keyframes cardPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
 }
 
-.animate-feed-in {
-  animation: feedSlideIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+.animate-card-pulse {
+  animation: cardPulse 2.1s ease-in-out infinite;
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-@keyframes announcePop {
-  0% { opacity: 0; transform: scale(0.7) translateY(-10px); }
-  14% { opacity: 1; transform: scale(1.06) translateY(0); }
-  22% { opacity: 1; transform: scale(1) translateY(0); }
-  82% { opacity: 1; transform: scale(1) translateY(0); }
-  100% { opacity: 0; transform: scale(0.92) translateY(-8px); }
-}
-
-.animate-announce {
-  animation: announcePop 2.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@keyframes rotatePhoneHint {
-  0%, 15% { transform: rotate(0deg); }
-  45%, 70% { transform: rotate(-90deg); }
-  90%, 100% { transform: rotate(0deg); }
-}
-
-.animate-rotate-phone {
-  animation: rotatePhoneHint 2.2s cubic-bezier(0.45, 0, 0.25, 1) infinite;
-}
-
-@media (orientation: landscape) and (max-height: 480px) {
-  .pt-safe {
-    padding-top: max(0.35rem, var(--safe-top));
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop,
+  .animate-stamp,
+  .animate-reaction,
+  .animate-confetti,
+  .animate-card-pulse {
+    animation: none !important;
   }
-  .pb-safe {
-    padding-bottom: max(0.35rem, var(--safe-bottom));
-  }
-  .pl-safe {
-    padding-left: max(0.75rem, var(--safe-left));
-  }
-  .pr-safe {
-    padding-right: max(0.75rem, var(--safe-right));
-  }
-}
-
-.app-rotated .pt-safe {
-  padding-top: max(0.35rem, var(--safe-top));
-}
-.app-rotated .pb-safe {
-  padding-bottom: max(0.35rem, var(--safe-bottom));
-}
-.app-rotated .pl-safe {
-  padding-left: max(0.75rem, var(--safe-left));
-}
-.app-rotated .pr-safe {
-  padding-right: max(0.75rem, var(--safe-right));
 }

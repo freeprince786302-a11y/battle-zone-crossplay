@@ -7,17 +7,15 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('/sw.js', { scope: '/' })
       .then((reg) => {
-        const notifyUpdate = (worker: ServiceWorker | null) => {
-          if (!worker) return;
-          window.dispatchEvent(new CustomEvent('bz-sw-update', { detail: { worker } }));
-        };
-        if (reg.waiting) notifyUpdate(reg.waiting);
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
         reg.addEventListener('updatefound', () => {
           const installing = reg.installing;
           if (!installing) return;
           installing.addEventListener('statechange', () => {
             if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-              notifyUpdate(installing);
+              installing.postMessage({ type: 'SKIP_WAITING' });
             }
           });
         });
@@ -28,7 +26,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
         });
       })
       .catch(() => {
-        // Fail silently if blocked by browser privacy settings or iframe sandbox
+        // Ignore if blocked by iframe sandbox or privacy settings
       });
   });
 }
