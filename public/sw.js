@@ -1,5 +1,5 @@
 /* Battle Zone Crossplay - Safe Network-First Service Worker */
-const CACHE_NAME = 'battlezone-crossplay-v1';
+const CACHE_NAME = 'battlezone-crossplay-v2';
 
 const APP_SHELL = [
   '/',
@@ -13,18 +13,22 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.allSettled(
-        APP_SHELL.map((url) =>
-          cache.add(url).catch(() => {
-            // Skip individual optional precache failures so install never breaks
-          })
-        )
-      )
-    )
-  );
+  event.waitUntil(precache());
 });
+
+// Saves the app shell plus the hashed JS/CSS files that index.html points to
+async function precache() {
+  const cache = await caches.open(CACHE_NAME);
+  let assets = [];
+  try {
+    const html = await (await fetch('/index.html', { cache: 'no-cache' })).text();
+    assets = Array.from(html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g), (m) => m[1]);
+  } catch {
+    // Offline during install: keep going with the fixed list
+  }
+  // Skip individual failures so install never breaks
+  await Promise.allSettled([...APP_SHELL, ...assets].map((url) => cache.add(url)));
+}
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(

@@ -1470,13 +1470,23 @@ export class GameEngine {
         const exists = this.lobbyMembers.find((m) => m.id === fromPeerId);
         if (!exists) {
           const cleanName = (msg.name || 'Player').trim().slice(0, 14) || 'Player';
+          let assignedTeam: TeamId = (this.lobbyMembers.length % 2) as TeamId;
+          if (this.phase === 'PLAYING' && this.matchMode === 'tdm') {
+            let team0Count = 0;
+            let team1Count = 0;
+            for (const p of this.players.values()) {
+              if (p.team === 0) team0Count++;
+              else if (p.team === 1) team1Count++;
+            }
+            assignedTeam = team0Count <= team1Count ? 0 : 1;
+          }
           const member: LobbyMember = {
             id: fromPeerId,
             name: cleanName,
             heroId: HEROES[msg.heroId] ? msg.heroId : 'commando',
             isHost: false,
             deviceType: msg.deviceType === 'mob' ? 'mob' : 'pc',
-            team: (this.lobbyMembers.length % 2) as TeamId,
+            team: assignedTeam,
             skinId: msg.skinId || 'default',
             trailId: msg.trailId || 'default',
             killEffectId: msg.killEffectId || 'default',

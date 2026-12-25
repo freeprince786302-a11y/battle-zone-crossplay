@@ -71,7 +71,7 @@ export class NetworkManager {
 
       let settled = false;
       let openTimedOut = false;
-      let triedReconnect = false;
+      let reconnectAttempts = 0;
 
       const openTimeout = window.setTimeout(() => {
         if (!settled && !this.destroyed) {
@@ -95,24 +95,33 @@ export class NetworkManager {
         window.clearTimeout(openTimeout);
         if (this.destroyed || openTimedOut) return;
         this.localPeerId = id;
-        this.callbacks.onHostReady(code, id);
-        if (!settled) {
-          settled = true;
-          resolve(true);
+        reconnectAttempts = 0;
+        if (settled) {
+          // Reconnected: keep the current lobby and match as they are
+          this.callbacks.onStatus('ready');
+          return;
         }
+        this.callbacks.onHostReady(code, id);
+        settled = true;
+        resolve(true);
       });
 
       peer.on('disconnected', () => {
         if (this.destroyed || openTimedOut || peer.destroyed) return;
-        if (!triedReconnect) {
-          triedReconnect = true;
-          this.callbacks.onStatus('Connection to lobby server lost. Reconnecting...');
+        if (reconnectAttempts >= 3) {
+          this.callbacks.onStatus('error', 'Lost connection to multiplayer server.');
+          return;
+        }
+        reconnectAttempts += 1;
+        this.callbacks.onStatus('Connection to lobby server lost. Reconnecting...');
+        window.setTimeout(() => {
+          if (this.destroyed || peer.destroyed || !peer.disconnected) return;
           try {
             peer.reconnect();
           } catch {
             this.callbacks.onStatus('error', 'Lost connection to multiplayer server.');
           }
-        }
+        }, 2000);
       });
 
       peer.on('connection', (conn) => {
@@ -126,7 +135,7 @@ export class NetworkManager {
       peer.on('error', (err) => {
         window.clearTimeout(openTimeout);
         if (this.destroyed || openTimedOut) return;
-        if (err.type === 'unavailable-id' && attempt < 4) {
+        if (!settled && err.type === 'unavailable-id' && attempt < 4) {
           try {
             peer.destroy();
           } catch {
