@@ -105,7 +105,9 @@ export type PerkId =
   | 'swift_dash'
   | 'boom_radius'
   | 'rapid_fire'
-  | 'heavy_rounds';
+  | 'heavy_rounds'
+  | 'chain_lightning'
+  | 'soul_harvest';
 
 export interface PerkSpec {
   id: PerkId;

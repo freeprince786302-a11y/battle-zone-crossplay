@@ -4688,6 +4688,47 @@ export class GameEngine {
     }
   }
 
+  private applyKillRewards(attacker: PlayerState, victim: PlayerState, weapon: string): void {
+    if (!attacker.alive) return;
+    if (attacker.perks.includes('soul_harvest')) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + 20);
+      attacker.ultCharge = Math.min(100, attacker.ultCharge + 10);
+    }
+    // Every 5th kill in a row: heal, full shield and a big ult boost
+    if (attacker.killStreak % 5 === 0) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + 40);
+      attacker.shield = attacker.maxShield;
+      attacker.ultCharge = Math.min(100, attacker.ultCharge + 35);
+      this.emitGameEvent({
+        kind: 'announcement',
+        announcerType: 'RAMPAGE',
+        title: `${attacker.killStreak} STREAK BONUS!`,
+        subtitle: `${attacker.name}: HP + SHIELD + ULT`,
+        color: '#4ade80',
+      });
+    }
+    // 'ability' kills never chain again, so this cannot loop
+    if (attacker.perks.includes('chain_lightning') && weapon !== 'ability' && this.matchMode !== 'gun_game') {
+      const targets = Array.from(this.players.values())
+        .filter((p) => p.alive && p.id !== attacker.id && this.isEnemy(attacker, p))
+        .filter((p) => Math.hypot(p.x - victim.x, p.y - victim.y) <= 190)
+        .slice(0, 3);
+      for (const p of targets) {
+        this.emitGameEvent({
+          kind: 'beam',
+          x: victim.x,
+          y: victim.y,
+          x2: p.x,
+          y2: p.y,
+          color: '#67e8f9',
+          glow: '#06b6d4',
+          jagged: true,
+        });
+        this.applyDamage(p, 30, attacker.id, 'ability', p.x, p.y, victim.x, victim.y);
+      }
+    }
+  }
+
   private applyDamage(
     victim: PlayerState,
     amount: number,
@@ -4871,6 +4912,7 @@ export class GameEngine {
       attacker.killStreak += 1;
       if (attacker.killStreak > attacker.bestStreak) attacker.bestStreak = attacker.killStreak;
       attacker.ultCharge = Math.min(100, attacker.ultCharge + 24);
+      this.applyKillRewards(attacker, victim, weapon);
       attacker.recentKills = attacker.recentKills.filter((t) => this.time - t < 7.5);
       attacker.recentKills.push(this.time);
       this.grantXp(attacker, victim.zombieKind === 'boss' ? 180 : victim.isZombie ? 38 : 65);

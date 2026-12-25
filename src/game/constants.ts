@@ -278,6 +278,18 @@ export const PERKS: Record<PerkId, PerkSpec> = {
     desc: '+18% damage on all guns',
     color: '#c084fc',
   },
+  chain_lightning: {
+    id: 'chain_lightning',
+    name: 'Chain Lightning',
+    desc: 'Kills zap up to 3 nearby enemies',
+    color: '#67e8f9',
+  },
+  soul_harvest: {
+    id: 'soul_harvest',
+    name: 'Soul Harvest',
+    desc: 'Each kill: +20 HP and +10% ult',
+    color: '#4ade80',
+  },
 };
 
 export const PERK_IDS: PerkId[] = Object.keys(PERKS) as PerkId[];
