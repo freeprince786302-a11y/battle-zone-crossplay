@@ -418,6 +418,12 @@ export class GameEngine {
   private beamCounter = 0;
   private grenadeCounter = 0;
   private hazardCounter = 0;
+  private lastSnapshotAt = 0;
+  private snapshotStalled = false;
+  private safeAreaProbe: HTMLDivElement | null = null;
+  private seenPlayersSet = new Set<string>();
+  private pickupByIdCache = new Map<string, Pickup>();
+  private skinColorCache: Record<string, string> | null = null;
 
   // Reusable hot-loop buffers to eliminate per-frame GC allocations
   private playerListCache: PlayerState[] = [];
@@ -551,6 +557,8 @@ export class GameEngine {
         this.role = 'guest';
         this.roomCode = code;
         this.localId = peerId;
+        this.lastSnapshotAt = performance.now();
+        this.snapshotStalled = false;
         this.callbacks.onConnectionStatus('connected');
       },
     });
@@ -583,6 +591,10 @@ export class GameEngine {
       this.rafId = null;
     }
     this.unbindDesktopEvents();
+    if (this.safeAreaProbe) {
+      this.safeAreaProbe.remove();
+      this.safeAreaProbe = null;
+    }
     this.net.destroy();
     gameAudio.stopMusic();
   }
@@ -627,19 +639,21 @@ export class GameEngine {
     this.viewWidth = w;
     this.viewHeight = h;
 
-    // Measure CSS safe-area insets mapped to logical (possibly rotated) axes
-    const probe = document.createElement('div');
-    probe.style.cssText =
-      'position:fixed;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none;';
-    document.body.appendChild(probe);
-    const pRect = probe.getBoundingClientRect();
-    const physSafeLeft = Math.max(0, Math.round(pRect.left));
-    const physSafeTop = Math.max(0, Math.round(pRect.top));
-    const physSafeRight = Math.max(0, Math.round(window.innerWidth - pRect.right));
-    probe.remove();
-
-    this.safeLeft = rotated ? physSafeTop : physSafeLeft;
-    this.safeTop = rotated ? physSafeRight : physSafeTop;
+    // Measure CSS safe-area insets mapped to logical (possibly rotated) axes using a cached probe
+    if (typeof document !== 'undefined' && document.body) {
+      if (!this.safeAreaProbe) {
+        this.safeAreaProbe = document.createElement('div');
+        this.safeAreaProbe.style.cssText =
+          'position:fixed;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);right:env(safe-area-inset-right,0px);bottom:env(safe-area-inset-bottom,0px);visibility:hidden;pointer-events:none;width:0;height:0;';
+        document.body.appendChild(this.safeAreaProbe);
+      }
+      const pRect = this.safeAreaProbe.getBoundingClientRect();
+      const physSafeLeft = Math.max(0, Math.round(pRect.left));
+      const physSafeTop = Math.max(0, Math.round(pRect.top));
+      const physSafeRight = Math.max(0, Math.round(window.innerWidth - pRect.right));
+      this.safeLeft = rotated ? physSafeTop : physSafeLeft;
+      this.safeTop = rotated ? physSafeRight : physSafeTop;
+    }
 
     // Dynamic cross-platform camera scaling across portrait-rotated, landscape phones, tablets & desktop
     if (w >= h) {
@@ -927,6 +941,13 @@ export class GameEngine {
     this.announcement = null;
     this.dirDamage = [];
     this.zone = createInitialZone();
+    this.lastSnapshotAt = 0;
+    this.snapshotStalled = false;
+    this.fireCooldowns.clear();
+    this.reloadTimers.clear();
+    this.remoteInputs.clear();
+    this.remoteInputTimes.clear();
+    this.clearTransientInputs();
     this.callbacks.onLobbyUpdate(
       [],
       'LOBBY',
@@ -1068,9 +1089,11 @@ export class GameEngine {
   }
 
   public swapWeapon(dir: 1 | -1 = 1): void {
+    if (this.matchMode === 'gun_game') return;
     gameAudio.unlock();
     const lp = this.players.get(this.localId);
     const list = lp?.unlockedWeapons?.length ? lp.unlockedWeapons : BASE_WEAPON_ORDER;
+    if (list.length <= 1) return;
     const idx = list.indexOf(this.localWeapon);
     const nextIdx = (idx + dir + list.length) % list.length;
     this.localWeapon = list[nextIdx];
@@ -1165,8 +1188,33 @@ export class GameEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (this.phase === 'PLAYING' && Math.abs(e.deltaY) > 1) {
+    if (this.phase === 'PLAYING' && this.matchMode !== 'gun_game' && Math.abs(e.deltaY) > 1) {
       this.swapWeapon(e.deltaY > 0 ? 1 : -1);
+    }
+  };
+
+  private clearTransientInputs(): void {
+    this.keys.clear();
+    this.mouseDown = false;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchAimActive = false;
+    this.touchFiring = false;
+    this.tapShotQueued = false;
+    this.dashQueued = false;
+    this.reloadQueued = false;
+    this.grenadeQueued = false;
+    this.abilityQueued = false;
+    this.ultQueued = false;
+  }
+
+  private onFocusLost = () => {
+    this.clearTransientInputs();
+  };
+
+  private onVisibilityChange = () => {
+    if (document.hidden) {
+      this.clearTransientInputs();
     }
   };
 
@@ -1177,6 +1225,8 @@ export class GameEngine {
     window.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     window.addEventListener('wheel', this.onWheel, { passive: true });
+    window.addEventListener('blur', this.onFocusLost);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   private unbindDesktopEvents(): void {
@@ -1186,6 +1236,8 @@ export class GameEngine {
     window.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('wheel', this.onWheel);
+    window.removeEventListener('blur', this.onFocusLost);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   // --- Match Initialization ---
@@ -1418,6 +1470,10 @@ export class GameEngine {
     this.matchResultSent = false;
     this.localRailgunKills = 0;
     this.musicIntensity = 0;
+    this.hudEmitAccum = 0;
+    this.snapshotAccum = 0;
+    this.autoAimTargetId = null;
+    this.clearTransientInputs();
 
     this.lobbyMembers.forEach((m, i) => {
       const memberTeam: TeamId =
@@ -1614,15 +1670,18 @@ export class GameEngine {
         this.leaveToLobby();
         this.callbacks.onConnectionStatus('error', 'This battle room is full (4/4 players).');
       } else if (msg.type === 'lobby_update') {
+        const mapChanged = this.mapId !== msg.mapId;
         this.lobbyMembers = msg.lobby;
         this.mapId = msg.mapId;
         if (msg.matchMode) this.matchMode = msg.matchMode;
         if (msg.mutator) this.mutatorSetting = msg.mutator;
-        this.lavaPools = createInitialLavaPools(msg.mapId);
-        this.boostPads = createBoostPads(msg.mapId);
-        this.teleporters = createTeleporters(msg.mapId);
-        this.movingWalls = createMovingWalls(msg.mapId);
-        if (msg.phase === 'STAGING' && this.phase === 'LOBBY') this.phase = 'STAGING';
+        if (mapChanged || this.lavaPools.length === 0) {
+          this.lavaPools = createInitialLavaPools(msg.mapId);
+          this.boostPads = createBoostPads(msg.mapId);
+          this.teleporters = createTeleporters(msg.mapId);
+          this.movingWalls = createMovingWalls(msg.mapId);
+        }
+        if (msg.phase === 'STAGING' && this.phase !== 'PLAYING') this.phase = 'STAGING';
         this.callbacks.onLobbyUpdate(
           [...this.lobbyMembers],
           this.phase,
@@ -1644,6 +1703,10 @@ export class GameEngine {
         this.teleporters = createTeleporters(msg.mapId);
         this.movingWalls = createMovingWalls(msg.mapId);
         this.crates = createInitialCrates(msg.mapId);
+        this.fireCooldowns.clear();
+        this.reloadTimers.clear();
+        this.remoteInputs.clear();
+        this.remoteInputTimes.clear();
         this.domes = [];
         this.projectiles = [];
         this.grenades = [];
@@ -1657,9 +1720,26 @@ export class GameEngine {
         this.announcement = null;
         this.dirDamage = [];
         this.replayBuffer = [];
+        this.replayRecordAccum = 0;
         this.replaying = false;
         this.matchResultSent = false;
+        this.localRailgunKills = 0;
+        this.matchTime = 0;
+        this.hitMarkerTimer = 0;
+        this.damageFlash = 0;
+        this.shakeMag = 0;
+        this.slowMoTimer = 0;
+        this.hitStopTimer = 0;
+        this.pendingWinnerId = null;
+        this.pendingWinnerTeam = null;
+        this.kothZone = this.matchMode === 'koth' ? createInitialKothZone() : null;
+        this.teamKills = [0, 0];
+        this.autoAimTargetId = null;
+        this.lastSnapshotAt = performance.now();
+        this.snapshotStalled = false;
+        this.clearTransientInputs();
         this.zone = createInitialZone(this.matchMode === 'last_stand');
+        if (this.matchMode === 'zombie') this.zone.active = false;
         this.winnerId = null;
         this.winnerTeam = null;
         this.localWeapon = this.matchMode === 'gun_game' ? GUN_GAME_LADDER[0] : 'rifle';
@@ -1687,7 +1767,22 @@ export class GameEngine {
     this.players.delete(peerId);
     this.remoteInputs.delete(peerId);
     this.remoteInputTimes.delete(peerId);
+    this.fireCooldowns.delete(peerId);
+    this.reloadTimers.delete(peerId);
     if (this.role === 'host') {
+      if (this.phase === 'PLAYING' && this.matchMode === 'last_stand' && !this.pendingWinnerId && this.players.size > 0) {
+        let aliveCount = 0;
+        let lastAlive: PlayerState | null = null;
+        this.players.forEach((p) => {
+          if (p.alive && !p.isZombie) {
+            aliveCount++;
+            lastAlive = p;
+          }
+        });
+        if (aliveCount <= 1 && lastAlive) {
+          this.queueMatchWin((lastAlive as PlayerState).id, (lastAlive as PlayerState).team);
+        }
+      }
       this.net.broadcast({
         type: 'lobby_update',
         lobby: [...this.lobbyMembers],
@@ -1709,8 +1804,24 @@ export class GameEngine {
   }
 
   private applySnapshot(snap: WorldSnapshot): void {
-    this.phase = snap.phase;
+    this.lastSnapshotAt = performance.now();
+    if (this.snapshotStalled) {
+      this.snapshotStalled = false;
+      this.callbacks.onConnectionStatus('connected');
+    }
+
+    const prevPhase = this.phase;
+    const mapChanged = this.mapId !== snap.mapId;
     this.mapId = snap.mapId;
+    if (mapChanged) {
+      this.lavaPools = createInitialLavaPools(snap.mapId);
+      this.boostPads = createBoostPads(snap.mapId);
+      this.teleporters = createTeleporters(snap.mapId);
+      this.movingWalls = createMovingWalls(snap.mapId);
+      this.crates = createInitialCrates(snap.mapId);
+    }
+
+    this.phase = snap.phase;
     this.matchMode = snap.matchMode || this.matchMode;
     this.activeMutator = snap.mutator || 'none';
     this.winnerId = snap.winnerId;
@@ -1742,7 +1853,8 @@ export class GameEngine {
       }
     }
 
-    const seen = new Set<string>();
+    const seen = this.seenPlayersSet;
+    seen.clear();
     for (const ps of snap.players) {
       seen.add(ps.id);
       let existing = this.players.get(ps.id);
@@ -1877,6 +1989,9 @@ export class GameEngine {
         existing.survivalTime = ps.survivalTime ?? 0;
         if (ps.activeEmote) existing.activeEmote = ps.activeEmote;
       }
+      if (ps.id === this.localId && this.matchMode === 'gun_game' && this.localWeapon !== ps.weapon) {
+        this.localWeapon = ps.weapon;
+      }
     }
     this.players.forEach((_, id) => {
       if (!seen.has(id)) this.players.delete(id);
@@ -1901,14 +2016,20 @@ export class GameEngine {
       isBlackHole: g.isBlackHole,
     }));
 
-    const snapPickMap = new Map(snap.pickups.map((p) => [p.id, p]));
-    this.pickups = this.pickups.filter((p) => snapPickMap.has(p.id));
-    for (const sp of snap.pickups) {
-      const existing = this.pickups.find((p) => p.id === sp.id);
+    const pickupMap = this.pickupByIdCache;
+    pickupMap.clear();
+    for (let i = 0; i < this.pickups.length; i++) {
+      pickupMap.set(this.pickups[i].id, this.pickups[i]);
+    }
+    this.pickups.length = 0;
+    for (let i = 0; i < snap.pickups.length; i++) {
+      const sp = snap.pickups[i];
+      const existing = pickupMap.get(sp.id);
       if (existing) {
         existing.active = sp.active;
         existing.x = sp.x;
         existing.y = sp.y;
+        this.pickups.push(existing);
       } else {
         this.pickups.push({
           id: sp.id,
@@ -1929,6 +2050,11 @@ export class GameEngine {
         crate.hp = sc.hp;
         crate.hitFlash = sc.hitFlash;
       }
+    }
+
+    // Fallback if match_over event packet was dropped
+    if (prevPhase === 'PLAYING' && snap.phase === 'GAME_OVER') {
+      this.finalizeMatchOver(snap.winnerId, snap.winnerTeam ?? null);
     }
   }
 
@@ -2320,6 +2446,14 @@ export class GameEngine {
           break;
         }
       }
+      if (!blocked) {
+        for (const mw of this.movingWalls) {
+          if (segmentIntersectsRect(shooter.x, shooter.y, p.x, p.y, mw.x, mw.y, mw.w, mw.h)) {
+            blocked = true;
+            break;
+          }
+        }
+      }
       if (blocked) continue;
 
       const score = dist + diff * 320;
@@ -2525,6 +2659,16 @@ export class GameEngine {
       }
 
       if (this.role === 'guest') {
+        const sinceSnap = this.lastSnapshotAt > 0 ? performance.now() - this.lastSnapshotAt : 0;
+        if (sinceSnap > 12000) {
+          this.leaveToLobby();
+          this.callbacks.onConnectionStatus('error', 'Lost connection to host.');
+          return;
+        }
+        if (sinceSnap > 3500 && !this.snapshotStalled) {
+          this.snapshotStalled = true;
+          this.callbacks.onConnectionStatus('Connection to host stalled — waiting...');
+        }
         this.inputSendAccum += dt;
         if (
           this.inputSendAccum >= 0.032 ||
@@ -2566,7 +2710,7 @@ export class GameEngine {
         this.tick++;
         this.stepSimulation(simDt, localInput);
 
-        if (this.role === 'host') {
+        if (this.role === 'host' && this.net.hasConnectedPeers()) {
           this.snapshotAccum += dt;
           if (this.snapshotAccum >= 0.045) {
             this.snapshotAccum = 0;
@@ -2575,37 +2719,48 @@ export class GameEngine {
         }
       }
 
-      // Record compact kill-cam replay frame (~25 Hz, ~4.5s ring buffer)
+      // Record compact kill-cam replay frame (~25 Hz, ~12.5 Hz on low quality)
       this.replayRecordAccum += dt;
-      if (this.replayRecordAccum >= 0.04) {
+      const replayInterval = this.quality === 'low' ? 0.08 : 0.04;
+      if (this.replayRecordAccum >= replayInterval) {
         this.replayRecordAccum = 0;
-        this.replayBuffer.push({
-          t: this.time,
-          players: Array.from(this.players.values())
-            .filter((p) => !p.isZombie)
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              heroId: p.heroId,
-              x: Math.round(p.x),
-              y: Math.round(p.y),
-              aimAngle: Math.round(p.aimAngle * 100) / 100,
-              alive: p.alive,
-              color: HEROES[p.heroId].color,
-              muzzle: p.muzzleFlashTimer > 0,
-              weapon: p.weapon,
-              skinId: p.skinId,
-            })),
-          projectiles: this.projectiles.slice(0, 24).map((pr) => ({
+        const rfPlayers: ReplayFrame['players'] = [];
+        this.players.forEach((p) => {
+          if (p.isZombie) return;
+          rfPlayers.push({
+            id: p.id,
+            name: p.name,
+            heroId: p.heroId,
+            x: Math.round(p.x),
+            y: Math.round(p.y),
+            aimAngle: Math.round(p.aimAngle * 100) / 100,
+            alive: p.alive,
+            color: HEROES[p.heroId].color,
+            muzzle: p.muzzleFlashTimer > 0,
+            weapon: p.weapon,
+            skinId: p.skinId,
+          });
+        });
+        const projCount = Math.min(24, this.projectiles.length);
+        const rfProjs: ReplayFrame['projectiles'] = new Array(projCount);
+        for (let i = 0; i < projCount; i++) {
+          const pr = this.projectiles[i];
+          rfProjs[i] = {
             x: Math.round(pr.x),
             y: Math.round(pr.y),
             vx: Math.round(pr.vx),
             vy: Math.round(pr.vy),
             radius: pr.radius,
             color: pr.color,
-          })),
+          };
+        }
+        this.replayBuffer.push({
+          t: this.time,
+          players: rfPlayers,
+          projectiles: rfProjs,
         });
-        if (this.replayBuffer.length > 110) this.replayBuffer.shift();
+        const maxFrames = this.quality === 'low' ? 60 : 110;
+        if (this.replayBuffer.length > maxFrames) this.replayBuffer.shift();
       }
 
       // Ramp dynamic music intensity near match end
@@ -2623,7 +2778,10 @@ export class GameEngine {
       } else if (this.matchMode === 'zombie') {
         maxProg = Math.min(1, (this.zombieWave - 1) / 8);
       } else if (this.matchMode === 'last_stand') {
-        const aliveCount = Array.from(this.players.values()).filter((p) => p.alive).length;
+        let aliveCount = 0;
+        this.players.forEach((p) => {
+          if (p.alive) aliveCount++;
+        });
         maxProg = aliveCount <= 2 ? 0.92 : Math.min(0.85, (900 - this.zone.radius) / 700);
       } else {
         this.players.forEach((p) => {
@@ -2952,9 +3110,21 @@ export class GameEngine {
         }
       });
     } else if (p.heroId === 'shadow') {
-      // Phantom Strike blink + lethal slash burst
-      const destX = clamp(p.x + Math.cos(p.aimAngle) * 210, 48, ARENA_WIDTH - 48);
-      const destY = clamp(p.y + Math.sin(p.aimAngle) * 210, 48, ARENA_HEIGHT - 48);
+      // Phantom Strike blink + lethal slash burst (resolve walls so player never gets stuck inside one)
+      let destX = clamp(p.x + Math.cos(p.aimAngle) * 210, 22 + PLAYER_RADIUS, ARENA_WIDTH - 22 - PLAYER_RADIUS);
+      let destY = clamp(p.y + Math.sin(p.aimAngle) * 210, 22 + PLAYER_RADIUS, ARENA_HEIGHT - 22 - PLAYER_RADIUS);
+      for (const w of ARENA_WALLS) {
+        const res = resolveCircleRect(destX, destY, PLAYER_RADIUS, w.x, w.y, w.w, w.h);
+        destX = res.x;
+        destY = res.y;
+      }
+      for (const mw of this.movingWalls) {
+        const res = resolveCircleRect(destX, destY, PLAYER_RADIUS, mw.x, mw.y, mw.w, mw.h);
+        destX = res.x;
+        destY = res.y;
+      }
+      destX = clamp(destX, 22 + PLAYER_RADIUS, ARENA_WIDTH - 22 - PLAYER_RADIUS);
+      destY = clamp(destY, 22 + PLAYER_RADIUS, ARENA_HEIGHT - 22 - PLAYER_RADIUS);
       this.spawnBurst(p.x, p.y, '#c084fc', 16, 200, 'electric');
       p.x = destX;
       p.y = destY;
@@ -3166,9 +3336,13 @@ export class GameEngine {
               this.zombieWave += 1;
               this.zombieSpawnQueue = 4 + this.zombieWave * 2;
               this.zombieSpawnTimer = 0.6;
-              // Cleanup dead zombie entities
+              // Cleanup dead zombie entities and their timers
               this.players.forEach((p, id) => {
-                if (p.isZombie && !p.alive) this.players.delete(id);
+                if (p.isZombie && !p.alive) {
+                  this.players.delete(id);
+                  this.fireCooldowns.delete(id);
+                  this.reloadTimers.delete(id);
+                }
               });
             }
           }
@@ -3406,6 +3580,11 @@ export class GameEngine {
           p.y = clamp(p.y, 22 + PLAYER_RADIUS, ARENA_HEIGHT - 22 - PLAYER_RADIUS);
           for (const w of ARENA_WALLS) {
             const res = resolveCircleRect(p.x, p.y, PLAYER_RADIUS, w.x, w.y, w.w, w.h);
+            p.x = res.x;
+            p.y = res.y;
+          }
+          for (const mw of this.movingWalls) {
+            const res = resolveCircleRect(p.x, p.y, PLAYER_RADIUS, mw.x, mw.y, mw.w, mw.h);
             p.x = res.x;
             p.y = res.y;
           }
@@ -3699,6 +3878,8 @@ export class GameEngine {
             p.ammo.reserve[wid] = WEAPONS[wid].reserveMax;
             p.weapon = wid;
             p.reloading = false;
+            p.reloadProgress = 0;
+            this.reloadTimers.delete(p.id);
             if (p.id === this.localId) this.localWeapon = wid;
             used = true;
           }
@@ -3797,6 +3978,18 @@ export class GameEngine {
           if (hitX) g.vx = -g.vx * 0.62;
           if (hitY) g.vy = -g.vy * 0.62;
           const res = resolveCircleRect(g.x, g.y, g.radius, w.x, w.y, w.w, w.h);
+          g.x = res.x;
+          g.y = res.y;
+          this.emitGameEvent({ kind: 'grenade_bounce', x: g.x, y: g.y });
+        }
+      }
+      for (const mw of this.movingWalls) {
+        if (circleIntersectsRect(g.x, g.y, g.radius, mw.x, mw.y, mw.w, mw.h)) {
+          const hitX = circleIntersectsRect(g.x, prevY, g.radius, mw.x, mw.y, mw.w, mw.h);
+          const hitY = circleIntersectsRect(prevX, g.y, g.radius, mw.x, mw.y, mw.w, mw.h);
+          if (hitX) g.vx = -g.vx * 0.62;
+          if (hitY) g.vy = -g.vy * 0.62;
+          const res = resolveCircleRect(g.x, g.y, g.radius, mw.x, mw.y, mw.w, mw.h);
           g.x = res.x;
           g.y = res.y;
           this.emitGameEvent({ kind: 'grenade_bounce', x: g.x, y: g.y });
@@ -4135,6 +4328,16 @@ export class GameEngine {
             break;
           }
         }
+        if (!blocked) {
+          for (const mw of this.movingWalls) {
+            if (tx >= mw.x && tx <= mw.x + mw.w && ty >= mw.y && ty <= mw.y + mw.h) {
+              endX = tx;
+              endY = ty;
+              blocked = true;
+              break;
+            }
+          }
+        }
         if (blocked) break;
       }
 
@@ -4393,6 +4596,8 @@ export class GameEngine {
     victim.killStreak = 0;
     victim.recentKills = [];
     victim.reloading = false;
+    victim.reloadProgress = 0;
+    this.reloadTimers.delete(victim.id);
     victim.burnTimer = 0;
 
     if (this.matchMode === 'last_stand') {
@@ -4428,6 +4633,8 @@ export class GameEngine {
           attacker.ammo.mag[nextW] = WEAPONS[nextW].magSize;
           attacker.ammo.reserve[nextW] = WEAPONS[nextW].reserveMax;
           attacker.reloading = false;
+          attacker.reloadProgress = 0;
+          this.reloadTimers.delete(attacker.id);
           if (attacker.id === this.localId) this.localWeapon = nextW;
         }
       }
@@ -4666,6 +4873,14 @@ export class GameEngine {
         if (segmentIntersectsRect(bot.x, bot.y, t.x, t.y, w.x, w.y, w.w, w.h)) {
           blocked = true;
           break;
+        }
+      }
+      if (!blocked) {
+        for (const mw of this.movingWalls) {
+          if (segmentIntersectsRect(bot.x, bot.y, t.x, t.y, mw.x, mw.y, mw.w, mw.h)) {
+            blocked = true;
+            break;
+          }
         }
       }
       if (!blocked && targetDist < 590 && (bot.botFireTimer || 0) <= 0) {
@@ -4940,10 +5155,12 @@ export class GameEngine {
           0,
           p.kills * 100 + Math.round(p.damageDealt * 0.4) + p.kothScore * 4 - p.deaths * 15
         );
+        if (!this.skinColorCache) {
+          this.skinColorCache = {};
+          for (const s of HERO_SKINS) this.skinColorCache[s.id] = s.color;
+        }
         const skinColor =
-          p.skinId && p.skinId !== 'default'
-            ? HERO_SKINS.find((s) => s.id === p.skinId)?.color
-            : undefined;
+          p.skinId && p.skinId !== 'default' ? this.skinColorCache[p.skinId] : undefined;
         return {
           id: p.id,
           name: p.name,

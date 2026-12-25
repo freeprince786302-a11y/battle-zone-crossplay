@@ -909,6 +909,13 @@ class GameAudio {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {
+      // ignore
+    }
   }
 }
 

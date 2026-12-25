@@ -20,16 +20,36 @@ export class NetworkManager {
   public localPeerId = '';
   private callbacks: NetworkCallbacks;
   private destroyed = false;
+  private sessionId = 0;
+  private openTimeout: number | null = null;
+  private joinTimeout: number | null = null;
+  private reconnectTimer: number | null = null;
 
   constructor(callbacks: NetworkCallbacks) {
     this.callbacks = callbacks;
   }
 
-  private async ensurePeerLibrary(): Promise<boolean> {
+  private clearTimers(): void {
+    if (this.openTimeout !== null) {
+      window.clearTimeout(this.openTimeout);
+      this.openTimeout = null;
+    }
+    if (this.joinTimeout !== null) {
+      window.clearTimeout(this.joinTimeout);
+      this.joinTimeout = null;
+    }
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private async ensurePeerLibrary(session: number): Promise<boolean> {
     if (window.Peer) return true;
     // Wait up to 4 seconds for deferred CDN script
     for (let i = 0; i < 40; i++) {
-      await new Promise((r) => setTimeout(r, 100));
+      await new Promise((r) => window.setTimeout(r, 100));
+      if (this.destroyed || this.sessionId !== session) return false;
       if (window.Peer) return true;
     }
     return false;
@@ -38,20 +58,22 @@ export class NetworkManager {
   public async createRoom(): Promise<boolean> {
     this.destroy();
     this.destroyed = false;
+    const session = this.sessionId;
 
-    const ok = await this.ensurePeerLibrary();
+    const ok = await this.ensurePeerLibrary(session);
+    if (this.destroyed || this.sessionId !== session) return false;
     if (!ok || !window.Peer) {
       this.callbacks.onStatus('error', 'Could not load multiplayer service. Check your connection.');
       return false;
     }
 
     const code = generateRoomCode();
-    return this.tryCreateWithCode(code, 0);
+    return this.tryCreateWithCode(code, 0, session);
   }
 
-  private tryCreateWithCode(code: string, attempt: number): Promise<boolean> {
+  private tryCreateWithCode(code: string, attempt: number, session: number): Promise<boolean> {
     return new Promise((resolve) => {
-      if (this.destroyed || !window.Peer) {
+      if (this.destroyed || this.sessionId !== session || !window.Peer) {
         resolve(false);
         return;
       }
@@ -73,8 +95,14 @@ export class NetworkManager {
       let openTimedOut = false;
       let reconnectAttempts = 0;
 
-      const openTimeout = window.setTimeout(() => {
-        if (!settled && !this.destroyed) {
+      const isStale = () => this.destroyed || this.sessionId !== session || this.peer !== peer;
+
+      if (this.openTimeout !== null) {
+        window.clearTimeout(this.openTimeout);
+      }
+      this.openTimeout = window.setTimeout(() => {
+        this.openTimeout = null;
+        if (!settled && !isStale()) {
           settled = true;
           openTimedOut = true;
           this.callbacks.onStatus(
@@ -92,8 +120,11 @@ export class NetworkManager {
       }, 10000);
 
       peer.on('open', (id) => {
-        window.clearTimeout(openTimeout);
-        if (this.destroyed || openTimedOut) return;
+        if (this.openTimeout !== null) {
+          window.clearTimeout(this.openTimeout);
+          this.openTimeout = null;
+        }
+        if (isStale() || openTimedOut) return;
         this.localPeerId = id;
         reconnectAttempts = 0;
         if (settled) {
@@ -107,15 +138,19 @@ export class NetworkManager {
       });
 
       peer.on('disconnected', () => {
-        if (this.destroyed || openTimedOut || peer.destroyed) return;
+        if (isStale() || openTimedOut || peer.destroyed) return;
         if (reconnectAttempts >= 3) {
           this.callbacks.onStatus('error', 'Lost connection to multiplayer server.');
           return;
         }
         reconnectAttempts += 1;
         this.callbacks.onStatus('Connection to lobby server lost. Reconnecting...');
-        window.setTimeout(() => {
-          if (this.destroyed || peer.destroyed || !peer.disconnected) return;
+        if (this.reconnectTimer !== null) {
+          window.clearTimeout(this.reconnectTimer);
+        }
+        this.reconnectTimer = window.setTimeout(() => {
+          this.reconnectTimer = null;
+          if (isStale() || peer.destroyed || !peer.disconnected) return;
           try {
             peer.reconnect();
           } catch {
@@ -125,26 +160,40 @@ export class NetworkManager {
       });
 
       peer.on('connection', (conn) => {
-        if (this.destroyed || openTimedOut) {
-          conn.close();
+        if (isStale() || openTimedOut) {
+          try {
+            conn.close();
+          } catch {
+            // ignore
+          }
           return;
         }
-        this.handleIncomingGuest(conn);
+        this.handleIncomingGuest(conn, session);
       });
 
       peer.on('error', (err) => {
-        window.clearTimeout(openTimeout);
-        if (this.destroyed || openTimedOut) return;
+        if (this.openTimeout !== null) {
+          window.clearTimeout(this.openTimeout);
+          this.openTimeout = null;
+        }
+        if (isStale() || openTimedOut) return;
         if (!settled && err.type === 'unavailable-id' && attempt < 4) {
           try {
             peer.destroy();
           } catch {
             // ignore
           }
-          this.tryCreateWithCode(generateRoomCode(), attempt + 1).then(resolve);
+          if (this.peer === peer) this.peer = null;
+          this.tryCreateWithCode(generateRoomCode(), attempt + 1, session).then(resolve);
           return;
         }
-        this.callbacks.onStatus('error', `Room error: ${err.message || err.type || 'Connection failed'}`);
+        const message =
+          err.type === 'network'
+            ? 'Network connection failed. Check your internet and try again.'
+            : err.type === 'server-error'
+              ? 'Multiplayer server is temporarily unavailable.'
+              : `Room error: ${err.message || err.type || 'Connection failed'}`;
+        this.callbacks.onStatus('error', message);
         if (!settled) {
           settled = true;
           resolve(false);
@@ -153,25 +202,47 @@ export class NetworkManager {
     });
   }
 
-  private handleIncomingGuest(conn: PeerDataConnection): void {
+  private handleIncomingGuest(conn: PeerDataConnection, session: number): void {
     const peerId = conn.peer;
+    let leftNotified = false;
+
+    const handleLeft = () => {
+      if (leftNotified) return;
+      leftNotified = true;
+      if (this.destroyed || this.sessionId !== session) return;
+      if (this.connections.get(peerId) === conn) {
+        this.connections.delete(peerId);
+        this.callbacks.onPeerLeft(peerId);
+      }
+    };
+
     conn.on('open', () => {
+      if (this.destroyed || this.sessionId !== session) {
+        try {
+          conn.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const prev = this.connections.get(peerId);
+      if (prev && prev !== conn) {
+        try {
+          prev.close();
+        } catch {
+          // ignore
+        }
+      }
       this.connections.set(peerId, conn);
     });
     conn.on('data', (raw) => {
-      if (this.destroyed) return;
+      if (this.destroyed || this.sessionId !== session) return;
       if (raw && typeof raw === 'object' && 'type' in raw) {
         this.callbacks.onMessage(peerId, raw as NetMessage);
       }
     });
-    conn.on('close', () => {
-      this.connections.delete(peerId);
-      this.callbacks.onPeerLeft(peerId);
-    });
-    conn.on('error', () => {
-      this.connections.delete(peerId);
-      this.callbacks.onPeerLeft(peerId);
-    });
+    conn.on('close', handleLeft);
+    conn.on('error', handleLeft);
   }
 
   public async joinRoom(
@@ -185,6 +256,7 @@ export class NetworkManager {
   ): Promise<boolean> {
     this.destroy();
     this.destroyed = false;
+    const session = this.sessionId;
 
     const code = rawCode.trim().toUpperCase().slice(0, 4);
     if (code.length !== 4) {
@@ -192,14 +264,15 @@ export class NetworkManager {
       return false;
     }
 
-    const ok = await this.ensurePeerLibrary();
+    const ok = await this.ensurePeerLibrary(session);
+    if (this.destroyed || this.sessionId !== session) return false;
     if (!ok || !window.Peer) {
       this.callbacks.onStatus('error', 'Could not load multiplayer service. Check your connection.');
       return false;
     }
 
     return new Promise((resolve) => {
-      if (this.destroyed || !window.Peer) {
+      if (this.destroyed || this.sessionId !== session || !window.Peer) {
         resolve(false);
         return;
       }
@@ -217,8 +290,18 @@ export class NetworkManager {
       this.peer = peer;
 
       let settled = false;
-      const timeout = window.setTimeout(() => {
-        if (!settled && !this.destroyed) {
+      const isStale = () => this.destroyed || this.sessionId !== session || this.peer !== peer;
+
+      const clearJoinTimer = () => {
+        if (this.joinTimeout !== null) {
+          window.clearTimeout(this.joinTimeout);
+          this.joinTimeout = null;
+        }
+      };
+
+      this.joinTimeout = window.setTimeout(() => {
+        this.joinTimeout = null;
+        if (!settled && !isStale()) {
           settled = true;
           this.callbacks.onStatus('error', `Room ${code} did not respond. Verify the code and host.`);
           this.destroy();
@@ -227,7 +310,7 @@ export class NetworkManager {
       }, 10000);
 
       peer.on('open', (id) => {
-        if (this.destroyed) return;
+        if (isStale()) return;
         this.localPeerId = id;
         const conn = peer.connect(`${PEER_PREFIX}${code}`, {
           reliable: true,
@@ -236,8 +319,8 @@ export class NetworkManager {
         this.hostConn = conn;
 
         conn.on('open', () => {
-          if (this.destroyed) return;
-          window.clearTimeout(timeout);
+          if (isStale() || this.hostConn !== conn) return;
+          clearJoinTimer();
           this.callbacks.onGuestConnected(code, id);
           this.sendToHost({
             type: 'hello',
@@ -255,15 +338,15 @@ export class NetworkManager {
         });
 
         conn.on('data', (raw) => {
-          if (this.destroyed) return;
+          if (isStale() || this.hostConn !== conn) return;
           if (raw && typeof raw === 'object' && 'type' in raw) {
             this.callbacks.onMessage('host', raw as NetMessage);
           }
         });
 
         conn.on('close', () => {
-          window.clearTimeout(timeout);
-          if (this.destroyed) return;
+          clearJoinTimer();
+          if (isStale() || this.hostConn !== conn) return;
           if (!settled) {
             settled = true;
             this.callbacks.onStatus('error', 'Host closed the connection.');
@@ -274,18 +357,36 @@ export class NetworkManager {
         });
 
         conn.on('error', () => {
-          window.clearTimeout(timeout);
-          if (!settled && !this.destroyed) {
+          clearJoinTimer();
+          if (isStale() || this.hostConn !== conn) return;
+          if (!settled) {
             settled = true;
             this.callbacks.onStatus('error', `Could not connect to room ${code}.`);
             resolve(false);
+            return;
           }
+          this.callbacks.onDisconnectedFromHost();
         });
       });
 
+      peer.on('disconnected', () => {
+        if (isStale() || peer.destroyed) return;
+        if (!settled) {
+          this.callbacks.onStatus('Connection to lobby server lost. Retrying...');
+          try {
+            peer.reconnect();
+          } catch {
+            clearJoinTimer();
+            settled = true;
+            this.callbacks.onStatus('error', 'Lost connection to multiplayer server.');
+            resolve(false);
+          }
+        }
+      });
+
       peer.on('error', (err) => {
-        window.clearTimeout(timeout);
-        if (this.destroyed) return;
+        clearJoinTimer();
+        if (isStale()) return;
         if (settled) {
           return;
         }
@@ -293,7 +394,9 @@ export class NetworkManager {
         const friendly =
           err.type === 'peer-unavailable'
             ? `Room ${code} not found. Check the 4-letter code.`
-            : `Connection error: ${err.message || err.type || 'Unknown error'}`;
+            : err.type === 'network'
+              ? 'Network error. Check your internet connection.'
+              : `Connection error: ${err.message || err.type || 'Unknown error'}`;
         this.callbacks.onStatus('error', friendly);
         resolve(false);
       });
@@ -302,22 +405,32 @@ export class NetworkManager {
 
   public sendToPeer(peerId: string, msg: NetMessage): void {
     const conn = this.connections.get(peerId);
-    if (conn && conn.open) {
+    if (!conn || !conn.open) return;
+    try {
       conn.send(msg);
+    } catch {
+      // Ignore transient WebRTC send failure on closing channel
     }
   }
 
   public broadcast(msg: NetMessage): void {
+    if (this.connections.size === 0) return;
     this.connections.forEach((conn) => {
-      if (conn.open) {
+      if (!conn.open) return;
+      try {
         conn.send(msg);
+      } catch {
+        // Ignore transient WebRTC send failure on closing channel
       }
     });
   }
 
   public sendToHost(msg: NetMessage): void {
-    if (this.hostConn && this.hostConn.open) {
+    if (!this.hostConn || !this.hostConn.open) return;
+    try {
       this.hostConn.send(msg);
+    } catch {
+      // Ignore transient WebRTC send failure on closing channel
     }
   }
 
@@ -325,8 +438,14 @@ export class NetworkManager {
     return Array.from(this.connections.keys());
   }
 
+  public hasConnectedPeers(): boolean {
+    return this.connections.size > 0;
+  }
+
   public destroy(): void {
+    this.sessionId += 1;
     this.destroyed = true;
+    this.clearTimers();
     this.connections.forEach((conn) => {
       try {
         conn.close();

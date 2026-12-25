@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Award, Check, Coins, Flame, Lock, Palette, ShoppingBag, Target, Trophy, X } from 'lucide-react';
 import { HEROES } from '../game/constants';
 import {
@@ -27,6 +27,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onCosmeticAction,
 }) => {
   const [tab, setTab] = useState<ProfileTab>('stats');
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   const xpNeeded = getAccountXpForLevel(progression.level);
   const xpPct = xpNeeded > 0 ? Math.max(0, Math.min(100, (progression.xp / xpNeeded) * 100)) : 0;
@@ -38,8 +47,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const claimableCount = progression.dailyQuests.filter((q) => !q.claimed && q.progress >= q.target).length;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 pt-safe pb-safe pl-safe pr-safe backdrop-blur-md">
-      <div className="flex max-h-[90%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-slate-900/95 text-slate-100 ring-1 ring-white/15">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-3 pt-safe pb-safe pl-safe pr-safe backdrop-blur-md"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-slate-900/95 text-slate-100 ring-1 ring-white/15"
+      >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/10 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
@@ -144,12 +159,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-slate-800"
                   style={{ boxShadow: `0 0 0 2px ${favHero.color}` }}
                 >
-                  <img
-                    src={favHero.avatar}
-                    alt={favHero.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
+                  {!avatarFailed ? (
+                    <img
+                      src={favHero.avatar}
+                      alt={favHero.name}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="flex h-full w-full items-center justify-center text-base font-bold text-white"
+                      style={{ backgroundColor: favHero.darkTint }}
+                    >
+                      {favHero.name[0]}
+                    </div>
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">

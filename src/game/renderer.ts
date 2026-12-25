@@ -182,6 +182,14 @@ export class ArenaRenderer {
       grad.addColorStop(0, '#64748b');
       grad.addColorStop(0.5, '#475569');
       grad.addColorStop(1, '#1e293b');
+    } else if (mapId === 'cyber') {
+      grad.addColorStop(0, '#584073');
+      grad.addColorStop(0.5, '#3b2952');
+      grad.addColorStop(1, '#201530');
+    } else if (mapId === 'sky') {
+      grad.addColorStop(0, '#647f9e');
+      grad.addColorStop(0.5, '#445d78');
+      grad.addColorStop(1, '#223347');
     } else {
       grad.addColorStop(0, '#475569');
       grad.addColorStop(0.5, '#334155');
@@ -192,7 +200,14 @@ export class ArenaRenderer {
     ctx.roundRect(wall.x, wall.y, wall.w, wall.h, 5);
     ctx.fill();
 
-    ctx.strokeStyle = mapId === 'lava' ? '#785f59' : '#64748b';
+    ctx.strokeStyle =
+      mapId === 'lava'
+        ? '#785f59'
+        : mapId === 'cyber'
+        ? '#8b68ab'
+        : mapId === 'sky'
+        ? '#7fa3c9'
+        : '#64748b';
     ctx.lineWidth = 2;
     ctx.strokeRect(wall.x + 1, wall.y + 1, wall.w - 2, wall.h - 2);
 
@@ -206,6 +221,10 @@ export class ArenaRenderer {
         ? 'rgba(251, 146, 60, 0.55)'
         : mapId === 'space'
         ? 'rgba(167, 139, 250, 0.55)'
+        : mapId === 'cyber'
+        ? 'rgba(232, 121, 249, 0.55)'
+        : mapId === 'sky'
+        ? 'rgba(125, 211, 252, 0.58)'
         : 'rgba(56, 189, 248, 0.45)';
     if (wall.w >= wall.h) {
       ctx.fillRect(wall.x + 10, wall.y + 3, 18, 2.5);
@@ -2184,7 +2203,7 @@ export class ArenaRenderer {
 
   private drawPickup(ctx: CanvasRenderingContext2D, pk: Pickup, time: number, isLow: boolean): void {
     const bob = isLow ? 0 : Math.sin(time * 4 + pk.bobPhase) * 3.5;
-    const isHeavy = pk.type === 'weapon_rocket' || pk.type === 'weapon_railgun';
+    const isHeavy = pk.type.startsWith('weapon_');
     const color =
       pk.type === 'health'
         ? '#34d399'
@@ -2194,6 +2213,10 @@ export class ArenaRenderer {
         ? '#fb923c'
         : pk.type === 'weapon_railgun'
         ? '#67e8f9'
+        : pk.type === 'weapon_flamethrower'
+        ? '#f97316'
+        : pk.type === 'weapon_lightning'
+        ? '#a5f3fc'
         : '#fbbf24';
     const bg =
       pk.type === 'health'
@@ -2204,6 +2227,10 @@ export class ArenaRenderer {
         ? '#431407'
         : pk.type === 'weapon_railgun'
         ? '#083344'
+        : pk.type === 'weapon_flamethrower'
+        ? '#451208'
+        : pk.type === 'weapon_lightning'
+        ? '#102a43'
         : '#451a03';
 
     ctx.save();
@@ -2287,6 +2314,32 @@ export class ArenaRenderer {
       ctx.fillRect(-13, 1.2, 26, 2.8);
       ctx.fillStyle = '#22d3ee';
       ctx.fillRect(-6, -1.5, 16, 3);
+    } else if (pk.type === 'weapon_flamethrower') {
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.quadraticCurveTo(8, -1, 5, 7);
+      ctx.quadraticCurveTo(0, 10, -5, 7);
+      ctx.quadraticCurveTo(-8, -1, 0, -9);
+      ctx.fill();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.moveTo(0, -3);
+      ctx.quadraticCurveTo(4, 1, 2.5, 5.5);
+      ctx.quadraticCurveTo(0, 7, -2.5, 5.5);
+      ctx.quadraticCurveTo(-4, 1, 0, -3);
+      ctx.fill();
+    } else if (pk.type === 'weapon_lightning') {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.moveTo(2, -9);
+      ctx.lineTo(-5, 1);
+      ctx.lineTo(0, 1);
+      ctx.lineTo(-2, 9);
+      ctx.lineTo(6, -1.5);
+      ctx.lineTo(1, -1.5);
+      ctx.closePath();
+      ctx.fill();
     } else {
       ctx.fillStyle = '#fef3c7';
       [-5.5, 0, 5.5].forEach((bx) => {
@@ -2301,7 +2354,15 @@ export class ArenaRenderer {
       ctx.font = '700 10px "Barlow Condensed", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = color;
-      ctx.fillText(pk.type === 'weapon_rocket' ? 'ROCKET' : 'RAILGUN', 0, -21);
+      const label =
+        pk.type === 'weapon_rocket'
+          ? 'ROCKET'
+          : pk.type === 'weapon_railgun'
+          ? 'RAILGUN'
+          : pk.type === 'weapon_flamethrower'
+          ? 'FLAME'
+          : 'TESLA';
+      ctx.fillText(label, 0, -21);
     }
 
     ctx.restore();
@@ -2370,6 +2431,14 @@ export class ArenaRenderer {
         ? wall.color === '#22d3ee'
           ? '#a78bfa'
           : '#38bdf8'
+        : mapId === 'cyber'
+        ? wall.color === '#22d3ee'
+          ? '#e879f9'
+          : '#22d3ee'
+        : mapId === 'sky'
+        ? wall.color === '#22d3ee'
+          ? '#38bdf8'
+          : '#34d399'
         : wall.color || '#22d3ee';
     const pulse = 0.72 + 0.28 * Math.sin(time * 5 + wall.x * 0.02);
 
@@ -2603,6 +2672,23 @@ export class ArenaRenderer {
       ctx.fillRect(10, 6.2, 28, 2);
       ctx.fillRect(10, 9.8, 28, 2);
       if (useBlur) ctx.shadowBlur = 0;
+    } else if (p.weapon === 'flamethrower') {
+      ctx.fillStyle = '#431407';
+      ctx.fillRect(3, 4, 24, 10);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(7, 2.5, 11, 3.5);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(25, 5.5, 5, 7);
+    } else if (p.weapon === 'lightning') {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(4, 4, 26, 9);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(10, 3, 4, 11);
+      ctx.fillRect(17, 3, 4, 11);
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.arc(30, 8.5, 3.5, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       ctx.fillStyle = '#1e1b4b';
       ctx.fillRect(4, 3, 24, 11);
@@ -2619,9 +2705,15 @@ export class ArenaRenderer {
 
     if (p.muzzleFlashTimer > 0) {
       ctx.save();
-      ctx.translate(p.weapon === 'railgun' ? 42 : 34, 8.5);
+      ctx.translate(p.weapon === 'railgun' ? 42 : p.weapon === 'lightning' ? 35 : 34, 8.5);
       const mf =
-        p.weapon === 'rocket' ? 18 : p.weapon === 'shotgun' ? 14 : p.weapon === 'plasma' ? 12 : 9;
+        p.weapon === 'rocket'
+          ? 18
+          : p.weapon === 'shotgun' || p.weapon === 'flamethrower'
+          ? 14
+          : p.weapon === 'plasma' || p.weapon === 'lightning'
+          ? 12
+          : 9;
       if (!isLow) {
         ctx.fillStyle = weapon.glow;
         ctx.globalAlpha = 0.45;
@@ -2975,13 +3067,18 @@ export class ArenaRenderer {
       ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
       ctx.stroke();
     } else if (pt.kind === 'spark' || pt.kind === 'electric') {
+      const r = Math.max(1.2, pt.size * t);
       ctx.fillStyle = pt.color;
       if (useBlur) {
-        ctx.shadowColor = pt.color;
-        ctx.shadowBlur = 6;
+        // Fast soft outer halo instead of expensive per-particle shadowBlur
+        ctx.globalAlpha = pt.alpha * t * 0.28;
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, r * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = pt.alpha * t;
       }
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, Math.max(1.2, pt.size * t), 0, Math.PI * 2);
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
       ctx.fill();
     } else if (pt.kind === 'fire') {
       ctx.fillStyle = t > 0.55 ? '#fde047' : t > 0.25 ? '#f97316' : '#dc2626';
@@ -3075,6 +3172,33 @@ export class ArenaRenderer {
       );
     }
 
+    for (const mw of state.movingWalls) {
+      ctx.fillStyle = 'rgba(232, 121, 249, 0.65)';
+      ctx.fillRect(
+        cx + (mw.x - originX) * scale,
+        cy + (mw.y - originY) * scale,
+        Math.max(2, mw.w * scale),
+        Math.max(2, mw.h * scale)
+      );
+    }
+
+    if (state.kothZone) {
+      const kz = state.kothZone;
+      ctx.strokeStyle =
+        kz.ownerTeam === 0 ? '#22d3ee' : kz.ownerTeam === 1 ? '#fb7185' : '#facc15';
+      ctx.fillStyle =
+        kz.ownerTeam === 0
+          ? 'rgba(34, 211, 238, 0.22)'
+          : kz.ownerTeam === 1
+          ? 'rgba(251, 113, 133, 0.22)'
+          : 'rgba(250, 204, 21, 0.2)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx + (kz.x - originX) * scale, cy + (kz.y - originY) * scale, Math.max(4, kz.radius * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
     // Active lava pools & boost pads on radar
     for (const pool of state.lavaPools) {
       if (pool.phase === 'idle') continue;
@@ -3109,8 +3233,15 @@ export class ArenaRenderer {
 
     for (const pk of state.pickups) {
       if (!pk.active) continue;
-      if (pk.type === 'weapon_rocket' || pk.type === 'weapon_railgun') {
-        ctx.fillStyle = pk.type === 'weapon_rocket' ? '#fb923c' : '#67e8f9';
+      if (pk.type.startsWith('weapon_')) {
+        ctx.fillStyle =
+          pk.type === 'weapon_rocket'
+            ? '#fb923c'
+            : pk.type === 'weapon_railgun'
+            ? '#67e8f9'
+            : pk.type === 'weapon_flamethrower'
+            ? '#f97316'
+            : '#a5f3fc';
         ctx.fillRect(cx + (pk.x - originX) * scale - 2.5, cy + (pk.y - originY) * scale - 2.5, 5, 5);
       }
     }
@@ -3140,9 +3271,11 @@ export class ArenaRenderer {
           bx = cx + ((bx - cx) / d) * (radius - 5);
           by = cy + ((by - cy) / d) * (radius - 5);
         }
-        ctx.fillStyle = '#fb7185';
+        const isAlly =
+          state.matchMode === 'tdm' && localPlayer && p.team === localPlayer.team;
+        ctx.fillStyle = isAlly ? '#22d3ee' : p.isZombie ? '#a3e635' : '#fb7185';
         ctx.beginPath();
-        ctx.arc(bx, by, 3.6, 0, Math.PI * 2);
+        ctx.arc(bx, by, p.isZombie ? 2.8 : 3.6, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.save();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { LobbyScreen } from './components/LobbyScreen';
 import { ProfileModal } from './components/ProfileModal';
@@ -238,7 +238,7 @@ export default function App() {
     const engine = new GameEngine(canvas, {
       onHudUpdate: (snap) => {
         setHud(snap);
-        setPhase(snap.phase);
+        setPhase((prev) => (prev === snap.phase ? prev : snap.phase));
       },
       onLobbyUpdate: (
         nextMembers,
@@ -505,16 +505,64 @@ export default function App() {
     engineRef.current?.playAgain();
   };
 
-  const handleSelectPerk = (perk: PerkId) => {
+  const handleSelectPerk = useCallback((perk: PerkId) => {
     engineRef.current?.selectPerk(perk);
-  };
+  }, []);
 
-  const handleLeave = () => {
+  const handleEmote = useCallback((emote: Parameters<GameEngine['triggerEmote']>[0]) => {
+    engineRef.current?.triggerEmote(emote);
+  }, []);
+
+  const handleStopReplay = useCallback(() => {
+    engineRef.current?.stopReplay();
+  }, []);
+
+  const handleTouchMove = useCallback((dx: number, dy: number) => {
+    engineRef.current?.setTouchMove(dx, dy);
+  }, []);
+
+  const handleTouchAimVector = useCallback((active: boolean, dx: number, dy: number) => {
+    engineRef.current?.setTouchAimVector(active, dx, dy);
+  }, []);
+
+  const handleTouchFireChange = useCallback((firing: boolean) => {
+    engineRef.current?.setTouchFiring(firing);
+  }, []);
+
+  const handleTouchTapShot = useCallback(() => {
+    engineRef.current?.triggerTapShot();
+  }, []);
+
+  const handleTouchDash = useCallback(() => {
+    engineRef.current?.triggerDash();
+  }, []);
+
+  const handleTouchAbility = useCallback(() => {
+    engineRef.current?.triggerAbility();
+  }, []);
+
+  const handleTouchUlt = useCallback(() => {
+    engineRef.current?.triggerUlt();
+  }, []);
+
+  const handleTouchReload = useCallback(() => {
+    engineRef.current?.triggerReload();
+  }, []);
+
+  const handleTouchGrenade = useCallback(() => {
+    engineRef.current?.triggerGrenade();
+  }, []);
+
+  const handleTouchSwapWeapon = useCallback(() => {
+    engineRef.current?.swapWeapon();
+  }, []);
+
+  const handleLeave = useCallback(() => {
     setConnectionError(null);
     setConnectionStatus('idle');
     setLastRewards(null);
     engineRef.current?.leaveToLobby();
-  };
+  }, []);
 
   const hasClaimableQuest = progression.dailyQuests.some(
     (q) => !q.claimed && q.progress >= q.target
@@ -593,13 +641,15 @@ export default function App() {
             showTouchHud={showTouchHud}
             graphicsQuality={graphicsQuality}
             rotated={isPortrait}
+            connectionStatus={connectionStatus}
+            connectionError={connectionError}
             onCycleQuality={handleCycleQuality}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
             onLeave={handleLeave}
             onSelectPerk={handleSelectPerk}
-            onEmote={(emote) => engineRef.current?.triggerEmote(emote)}
-            onStopReplay={() => engineRef.current?.stopReplay()}
+            onEmote={handleEmote}
+            onStopReplay={handleStopReplay}
           />
           {showTouchHud && !hud.replaying && (
             <TouchControls
@@ -619,18 +669,16 @@ export default function App() {
               ultCharge={hud.localUltCharge}
               grenadeCooldown={hud.localGrenadeCooldown}
               grenadeMaxCooldown={hud.localGrenadeMaxCooldown}
-              onMove={(dx, dy) => engineRef.current?.setTouchMove(dx, dy)}
-              onAimVector={(active, dx, dy) =>
-                engineRef.current?.setTouchAimVector(active, dx, dy)
-              }
-              onFireChange={(firing) => engineRef.current?.setTouchFiring(firing)}
-              onTapShot={() => engineRef.current?.triggerTapShot()}
-              onDash={() => engineRef.current?.triggerDash()}
-              onAbility={() => engineRef.current?.triggerAbility()}
-              onUlt={() => engineRef.current?.triggerUlt()}
-              onReload={() => engineRef.current?.triggerReload()}
-              onGrenade={() => engineRef.current?.triggerGrenade()}
-              onSwapWeapon={() => engineRef.current?.swapWeapon()}
+              onMove={handleTouchMove}
+              onAimVector={handleTouchAimVector}
+              onFireChange={handleTouchFireChange}
+              onTapShot={handleTouchTapShot}
+              onDash={handleTouchDash}
+              onAbility={handleTouchAbility}
+              onUlt={handleTouchUlt}
+              onReload={handleTouchReload}
+              onGrenade={handleTouchGrenade}
+              onSwapWeapon={handleTouchSwapWeapon}
             />
           )}
         </>
@@ -651,7 +699,8 @@ export default function App() {
       {/* Kill Cam Replay Controls when replaying from VictoryScreen */}
       {phase === 'GAME_OVER' && hud.replaying && (
         <div
-          className="pointer-events-auto fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          className="pointer-events-auto fixed left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          style={{ bottom: 'calc(18px + var(--safe-bottom, 0px))' }}
           data-ui-control="true"
         >
           <span className="flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-cyan-300">

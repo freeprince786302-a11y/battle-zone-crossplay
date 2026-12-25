@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Award, Coins, Film, Flame, Map, Monitor, RotateCcw, Smartphone, Sparkles, Trophy } from 'lucide-react';
 import { HEROES, MAPS, MATCH_MODES } from '../game/constants';
 import { DeviceType, HudSnapshot } from '../game/types';
@@ -75,6 +75,7 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
           ? 'VICTORY'
           : 'DEFEAT';
 
+  const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const subline =
     hud.matchMode === 'tdm'
       ? `Cyan ${hud.teamKills[0]} - ${hud.teamKills[1]} Rose`
@@ -84,9 +85,11 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
           ? `${winner ? winner.name : 'Winner'} · ${Math.floor(winner?.kothScore ?? 0)} pts`
           : hud.matchMode === 'gun_game'
             ? `${winner ? winner.name : 'Winner'} finished ladder`
-            : winner
-              ? `${winner.name} · ${winner.kills} K`
-              : 'Match finished';
+            : hud.matchMode === 'last_stand'
+              ? `${winner ? winner.name : 'Winner'} · Last survivor`
+              : winner
+                ? `${winner.name} · ${winner.kills} K`
+                : 'Match finished';
 
   const mvp =
     hud.players.length > 0
@@ -268,12 +271,22 @@ export const VictoryScreen: React.FC<VictoryScreenProps> = ({
                         }`,
                       }}
                     >
-                      <img
-                        src={hero.avatar}
-                        alt={hero.name}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
+                      {!imgErrors[hero.id] ? (
+                        <img
+                          src={hero.avatar}
+                          alt={hero.name}
+                          referrerPolicy="no-referrer"
+                          onError={() => setImgErrors((prev) => ({ ...prev, [hero.id]: true }))}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-full w-full items-center justify-center text-[10px] font-bold text-white"
+                          style={{ backgroundColor: hero.darkTint }}
+                        >
+                          {hero.name[0]}
+                        </div>
+                      )}
                     </div>
                     <span className="truncate font-semibold text-white">{p.name}</span>
                     {renderSmallBadge(p.deviceType, p.isBot)}

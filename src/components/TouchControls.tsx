@@ -84,7 +84,7 @@ const getLayout = (landscape: boolean) =>
         } as React.CSSProperties,
       };
 
-export const TouchControls: React.FC<TouchControlsProps> = ({
+const TouchControlsInner: React.FC<TouchControlsProps> = ({
   rotated = false,
   heroId,
   weapon,
@@ -217,7 +217,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     e.preventDefault();
     if (movePointerId.current !== null || !moveZoneRef.current) return;
     movePointerId.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic or unsupported pointer capture
+    }
     const rect = getLogicalRect(moveZoneRef.current, rotated);
     const p = toLogical(e.clientX, e.clientY, rotated);
     const pad = 48;
@@ -263,7 +267,11 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (firePointerId.current !== null) return;
     firePointerId.current = e.pointerId;
     fireStartRef.current = performance.now();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic or unsupported pointer capture
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     fireCenterRef.current = toLogical(
       rect.left + rect.width / 2,
@@ -517,7 +525,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
         <button
           type="button"
           data-ui-control="true"
-          onPointerDown={tap(onSwapWeapon, 8)}
+          onPointerDown={tap(onSwapWeapon, unlockedWeapons.length > 1 ? 8 : undefined)}
           aria-label="Switch weapon"
           className="touch-none-strict col-span-2 flex w-[92px] flex-col items-center rounded-xl bg-slate-950/70 px-2 py-1.5 backdrop-blur-md active:scale-95"
           style={{ boxShadow: `0 0 0 1.5px ${wSpec.color}99, 0 0 14px -6px ${wSpec.glow}` }}
@@ -632,3 +640,5 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     </div>
   );
 };
+
+export const TouchControls = React.memo(TouchControlsInner);

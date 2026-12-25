@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
@@ -168,6 +168,15 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   const [codeInput, setCodeInput] = useState('');
   const [copied, setCopied] = useState(false);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const busy =
     connectionStatus === 'Creating room...' || connectionStatus.startsWith('Connecting to');
@@ -176,7 +185,11 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
     try {
       await navigator.clipboard.writeText(roomCode);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch {
       setCopied(false);
     }
@@ -243,7 +256,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
           <span
             className={`truncate text-xs text-slate-400 ${rotated ? 'hidden lg:inline' : 'hidden md:inline'}`}
           >
-            PC &amp; Mobile Rooms · First to 10 Eliminations
+            PC &amp; Mobile Rooms · {MATCH_MODES[matchMode].name} ({MATCH_MODES[matchMode].targetLabel})
           </span>
         </div>
 
@@ -573,12 +586,12 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             {matchMode === 'tdm' ? (
                               <span
                                 className={`ml-1.5 rounded px-1 py-0.5 text-[9px] font-extrabold ${
-                                  idx % 2 === 0
+                                  (member.team ?? idx % 2) === 0
                                     ? 'bg-cyan-500/20 text-cyan-300'
                                     : 'bg-rose-500/20 text-rose-300'
                                 }`}
                               >
-                                {idx % 2 === 0 ? 'CYAN' : 'ROSE'}
+                                {(member.team ?? idx % 2) === 0 ? 'CYAN' : 'ROSE'}
                               </span>
                             ) : null}
                           </p>
@@ -764,7 +777,10 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                     <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-900 p-1 ring-1 ring-white/10">
                       <button
                         type="button"
-                        onClick={() => setMode('online')}
+                        onClick={() => {
+                          setMode('online');
+                          if (matchMode === 'zombie') onMatchModeChange('ffa');
+                        }}
                         className={`flex h-10 flex-col items-center justify-center rounded-lg px-2 text-center transition-all lg:h-12 ${
                           mode === 'online'
                             ? 'bg-cyan-400/20 text-cyan-200 ring-1 ring-cyan-400/50'

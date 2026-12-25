@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Bomb,
@@ -44,6 +44,8 @@ interface GameHudProps {
   showTouchHud: boolean;
   graphicsQuality: GraphicsQuality;
   rotated?: boolean;
+  connectionStatus?: string;
+  connectionError?: string | null;
   onCycleQuality: () => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
@@ -84,12 +86,14 @@ function renderTinyDeviceTag(deviceType?: DeviceType, isBot?: boolean) {
   );
 }
 
-export const GameHud: React.FC<GameHudProps> = ({
+const GameHudInner: React.FC<GameHudProps> = ({
   hud,
   muted,
   showTouchHud,
   graphicsQuality,
   rotated = false,
+  connectionStatus,
+  connectionError,
   onCycleQuality,
   onToggleTouchHud,
   onToggleMute,
@@ -99,6 +103,30 @@ export const GameHud: React.FC<GameHudProps> = ({
   onStopReplay,
 }) => {
   const [emoteOpen, setEmoteOpen] = useState(false);
+
+  useEffect(() => {
+    if (!emoteOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEmoteOpen(false);
+    };
+    const onOutside = (e: PointerEvent) => {
+      if (!(e.target as HTMLElement | null)?.closest('[data-emote-ui="true"]')) {
+        setEmoteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onOutside);
+    };
+  }, [emoteOpen]);
+
+  const showNetWarning =
+    hud.role !== 'practice' &&
+    (Boolean(connectionError) ||
+      (connectionStatus !== undefined &&
+        (connectionStatus.includes('stalled') || connectionStatus.includes('Reconnecting'))));
 
   const hpPct =
     hud.localMaxHp > 0 ? Math.max(0, Math.min(100, (hud.localHp / hud.localMaxHp) * 100)) : 0;
@@ -507,7 +535,10 @@ export const GameHud: React.FC<GameHudProps> = ({
 
           {/* Emote & Quick Chat Popover drops downward cleanly from Top-Right */}
           {emoteOpen && (
-            <div className="animate-feed-in grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-950/94 p-2 ring-1 ring-white/15 backdrop-blur-md">
+            <div
+              data-emote-ui="true"
+              className="animate-feed-in grid grid-cols-4 gap-1.5 rounded-2xl bg-slate-950/94 p-2 ring-1 ring-white/15 backdrop-blur-md"
+            >
               {EMOTE_ORDER.map((id) => {
                 const spec = EMOTE_MAP[id];
                 return (
@@ -570,7 +601,13 @@ export const GameHud: React.FC<GameHudProps> = ({
 
       {/* PC Compact Weapon & Cooldown Bar (shown only when Touch HUD is hidden) */}
       {!showTouchHud && hud.phase === 'PLAYING' && !hud.replaying && (
-        <div className="pointer-events-none fixed bottom-4 right-4 z-20 flex items-end gap-2">
+        <div
+          className="pointer-events-none fixed z-20 flex items-end gap-2"
+          style={{
+            right: 'calc(16px + var(--safe-right, 0px))',
+            bottom: 'calc(16px + var(--safe-bottom, 0px))',
+          }}
+        >
           <div className="flex items-center gap-2 rounded-xl bg-slate-950/80 px-3 py-2 ring-1 ring-white/10 backdrop-blur-md">
             <div className="flex flex-col items-center gap-0.5">
               <div
@@ -689,7 +726,8 @@ export const GameHud: React.FC<GameHudProps> = ({
       {/* Non-blocking 3-Card Mid-Match Perk Picker floating cleanly under Top-Center bar */}
       {hud.localPendingPerkChoices.length > 0 && hud.phase === 'PLAYING' && (
         <div
-          className="pointer-events-none fixed inset-x-0 top-[76px] z-30 flex flex-col items-center px-3 lg:top-[82px]"
+          className="pointer-events-none fixed inset-x-0 z-30 flex flex-col items-center px-3"
+          style={{ top: 'calc(76px + var(--safe-top, 0px))' }}
           data-ui-control="true"
         >
           <div className="mb-1 flex items-center gap-1 rounded-full bg-slate-950/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-amber-300 ring-1 ring-amber-400/50 backdrop-blur-md">
@@ -751,10 +789,25 @@ export const GameHud: React.FC<GameHudProps> = ({
         </div>
       )}
 
+      {/* Non-blocking Network Warning Banner */}
+      {showNetWarning && (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-x-0 z-40 flex justify-center px-3"
+          style={{ top: 'calc(54px + var(--safe-top, 0px))' }}
+        >
+          <div className="flex items-center gap-1.5 rounded-full bg-amber-950/92 px-3 py-1 text-[11px] font-semibold text-amber-200 ring-1 ring-amber-400/50 backdrop-blur-md">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>{connectionError || connectionStatus}</span>
+          </div>
+        </div>
+      )}
+
       {/* Replay Banner */}
       {hud.replaying && (
         <div
-          className="pointer-events-auto fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          className="pointer-events-auto fixed left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full bg-slate-950/92 px-4 py-2 ring-1 ring-cyan-400/60 backdrop-blur-md"
+          style={{ bottom: 'calc(16px + var(--safe-bottom, 0px))' }}
           data-ui-control="true"
         >
           <span className="flex items-center gap-1.5 text-xs font-extrabold tracking-widest text-cyan-300">
@@ -797,3 +850,5 @@ export const GameHud: React.FC<GameHudProps> = ({
     </>
   );
 };
+
+export const GameHud = React.memo(GameHudInner);
