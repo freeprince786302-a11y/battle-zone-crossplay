@@ -404,12 +404,12 @@ export const GameView: React.FC<GameViewProps> = ({
               onClick={onHostAdvance}
               className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl bg-rose-400 font-display text-lg font-bold text-rose-950 shadow-[0_5px_0_#be123c] active:translate-y-0.5 active:shadow-none"
             >
-              <span>Vote Shuru Karo!</span>
+              <span>{state.turnOrder.length === 2 ? 'Guess Shuru Karo!' : 'Vote Shuru Karo!'}</span>
               <ChevronRight className="h-5 w-5" />
             </button>
           ) : (
             <div className="rounded-2xl border border-white/10 bg-white/6 py-2.5 text-center font-display text-xs font-semibold text-purple-100/85">
-              Host voting shuru karega (ya timer khatam hone do)...
+              Host agla step shuru karega (ya timer khatam hone do)...
             </div>
           )}
         </div>
@@ -517,7 +517,7 @@ export const GameView: React.FC<GameViewProps> = ({
         <div className="animate-stamp rounded-[26px] border-2 border-rose-400 bg-rose-950/75 p-4 text-center">
           <div className="text-4xl">🚨</div>
           <h2 className="mt-1 font-display text-2xl font-bold text-rose-100">
-            {state.accusedName} Pakra Gaya!
+            {state.turnOrder.length === 2 ? `${state.accusedName} ki Baari!` : `${state.accusedName} Pakra Gaya!`}
           </h2>
           <p className="mt-0.5 text-xs text-rose-200">
             Aakhri chance: sahi lafz guess kar ke jeet chura lo!

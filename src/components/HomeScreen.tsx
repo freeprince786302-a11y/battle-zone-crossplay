@@ -150,7 +150,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <span>Kaise Khelein?</span>
           <span aria-hidden="true">·</span>
           <Users className="h-3.5 w-3.5" />
-          <span>3–8 dost</span>
+          <span>2–8 dost</span>
         </button>
       </div>
 
@@ -182,7 +182,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <ol className="mt-3 space-y-2 text-sm leading-snug text-purple-50">
               <li>1. Sab doston ko ek hi <strong>chhupa lafz</strong> milta hai — sirf ek <strong>Jhoota</strong> ko nahi!</li>
               <li>2. Baari baari <strong>1 lafz ka ishara</strong> do (magar seedha lafz nahi!).</li>
-              <li>3. Baat karo aur <strong>vote</strong> karke Jhoota pakro!</li>
+              <li>3. Baat karo aur <strong>vote</strong> karke Jhoota pakro! (2 players mein vote nahi, Jhoota seedha lafz guess karta hai)</li>
               <li>4. Pakre jaane par Jhoota ko <strong>1 aakhri chance</strong> milta hai lafz guess karke baazi palatne ka!</li>
             </ol>
             <button

@@ -51,7 +51,7 @@ export interface HostIO {
 }
 
 const MAX_PLAYERS = 8;
-const MIN_PLAYERS = 3;
+const MIN_PLAYERS = 2;
 const ROLE_TIME_MS = 22000;
 const CLUE_TIME_MS = 45000;
 const DISCUSSION_TIME_MS = 60000;
@@ -415,6 +415,19 @@ export class PartyHostController {
   }
 
   enterVotingPhase(): void {
+    // 2 players: vote hamesha tie hota, is liye Jhoota seedha lafz guess karta hai
+    const jhootaActive = this.players.some((p) => p.id === this.jhootaId && p.connected);
+    if (this.turnOrder.length === 2 && jhootaActive) {
+      this.accusedId = this.jhootaId;
+      this.phase = 'GUESS';
+      this.schedulePhaseTimeout(GUESS_TIME_MS, () => {
+        if (this.phase === 'GUESS') this.resolveGuess(null);
+      });
+      this.sendGuessOptionsToJhoota();
+      this.emitPublicState();
+      return;
+    }
+
     this.phase = 'VOTING';
     for (const p of this.players) p.voteTargetId = null;
     this.schedulePhaseTimeout(VOTING_TIME_MS, () => {

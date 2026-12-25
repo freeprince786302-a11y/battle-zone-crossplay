@@ -25,7 +25,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
   onLeave,
 }) => {
   const connectedCount = state.players.filter((p) => p.connected).length;
-  const canStart = connectedCount >= 3;
+  const canStart = connectedCount >= 2;
 
   return (
     <div className="flex flex-1 flex-col justify-between gap-3 py-1">
@@ -57,14 +57,14 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
         </div>
       </div>
 
-      {/* Player Roster (3-8) */}
+      {/* Player Roster (2-8) */}
       <div className="rounded-[26px] border border-white/15 bg-white/8 p-3.5 backdrop-blur-md">
         <div className="flex items-center justify-between px-1">
           <h3 className="font-display text-sm font-bold text-amber-200">
             Dost ({connectedCount}/8)
           </h3>
           <span className="text-[11px] font-semibold text-purple-200/80">
-            {canStart ? 'Sab ready!' : `Aur ${3 - connectedCount} dost chahiye`}
+            {canStart ? 'Sab ready!' : `Aur ${2 - connectedCount} dost chahiye`}
           </span>
         </div>
 
@@ -181,7 +181,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
             className="flex h-13 w-full items-center justify-center gap-2 rounded-2xl border border-amber-200/70 bg-amber-400 font-display text-lg font-bold text-amber-950 shadow-[0_5px_0_#b45309] transition active:translate-y-0.5 active:shadow-none disabled:opacity-45"
           >
             <Play className="h-5 w-5 fill-current" />
-            <span>{canStart ? 'Khel Shuru Karo!' : `Kam az kam 3 dost chahiye`}</span>
+            <span>{canStart ? 'Khel Shuru Karo!' : `Kam az kam 2 dost chahiye`}</span>
           </button>
         )}
         <button
