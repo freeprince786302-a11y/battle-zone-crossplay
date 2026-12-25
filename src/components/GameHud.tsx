@@ -12,6 +12,7 @@ import {
   Maximize,
   Package,
   RefreshCw,
+  Settings,
   Shuffle,
   Skull,
   Smile,
@@ -49,6 +50,7 @@ interface GameHudProps {
   onCycleQuality: () => void;
   onToggleTouchHud: () => void;
   onToggleMute: () => void;
+  onOpenSettings?: () => void;
   onLeave: () => void;
   onSelectPerk: (perk: PerkId) => void;
   onEmote: (emote: EmoteType) => void;
@@ -97,6 +99,7 @@ const GameHudInner: React.FC<GameHudProps> = ({
   onCycleQuality,
   onToggleTouchHud,
   onToggleMute,
+  onOpenSettings,
   onLeave,
   onSelectPerk,
   onEmote,
@@ -374,6 +377,28 @@ const GameHudInner: React.FC<GameHudProps> = ({
               </div>
             )}
           </div>
+
+          {hud.bossHp !== undefined && hud.bossMaxHp !== undefined && hud.bossHp > 0 && (
+            <div className="flex w-full max-w-[260px] flex-col gap-0.5 rounded-lg bg-slate-950/90 px-2.5 py-1 ring-1 ring-rose-500/60 backdrop-blur-md">
+              <div className="flex items-center justify-between text-[10px] font-extrabold leading-none">
+                <span className="flex items-center gap-1 tracking-wide text-rose-300">
+                  <Skull className="h-3 w-3 text-rose-400" />
+                  {hud.bossName || 'BOSS'}
+                </span>
+                <span className="font-mono-num text-white">
+                  {hud.bossHp}/{hud.bossMaxHp}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-gradient-to-r from-rose-500 to-orange-400 transition-all duration-100"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (hud.bossHp / hud.bossMaxHp) * 100))}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Top-Right: Health/Shield/XP Card, Emote, Touch HUD Toggle, Mute, Leave */}
@@ -490,6 +515,18 @@ const GameHudInner: React.FC<GameHudProps> = ({
                 <Volume2 className="h-4 w-4 text-cyan-300" />
               )}
             </button>
+
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="Open settings"
+                title="Settings"
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-950/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md active:scale-95 lg:h-10 lg:w-10"
+              >
+                <Settings className="h-4 w-4 text-slate-200" />
+              </button>
+            )}
 
             <button
               type="button"

@@ -2,6 +2,37 @@ import { PeerDataConnection, PeerInstance } from '../types/peerjs';
 import { ICE_SERVERS, PEER_PREFIX, generateRoomCode } from './constants';
 import { DeviceType, HeroId, KillEffectId, NetMessage, NetworkRole, SkinId, TrailId } from './types';
 
+const VALID_NET_TYPES = new Set<string>([
+  'hello',
+  'welcome',
+  'room_full',
+  'lobby_update',
+  'start_match',
+  'rematch',
+  'input',
+  'set_ready',
+  'emote',
+  'select_perk',
+  'snapshot',
+  'event',
+  'kick_to_lobby',
+]);
+
+function isValidNetMessage(raw: unknown): raw is NetMessage {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.type !== 'string' || !VALID_NET_TYPES.has(obj.type)) return false;
+  if (obj.type === 'input') return Boolean(obj.payload && typeof obj.payload === 'object');
+  if (obj.type === 'set_ready') return typeof obj.ready === 'boolean';
+  if (obj.type === 'hello') return typeof obj.name === 'string' && typeof obj.heroId === 'string';
+  if (obj.type === 'welcome' || obj.type === 'lobby_update') return Array.isArray(obj.lobby);
+  if (obj.type === 'snapshot') return Boolean(obj.data && typeof obj.data === 'object');
+  if (obj.type === 'event') return Boolean(obj.event && typeof obj.event === 'object');
+  if (obj.type === 'emote') return typeof obj.emote === 'string';
+  if (obj.type === 'select_perk') return typeof obj.perk === 'string';
+  return true;
+}
+
 export interface NetworkCallbacks {
   onStatus: (status: string, error?: string) => void;
   onMessage: (fromPeerId: string, msg: NetMessage) => void;
@@ -237,8 +268,8 @@ export class NetworkManager {
     });
     conn.on('data', (raw) => {
       if (this.destroyed || this.sessionId !== session) return;
-      if (raw && typeof raw === 'object' && 'type' in raw) {
-        this.callbacks.onMessage(peerId, raw as NetMessage);
+      if (isValidNetMessage(raw)) {
+        this.callbacks.onMessage(peerId, raw);
       }
     });
     conn.on('close', handleLeft);
@@ -290,6 +321,8 @@ export class NetworkManager {
       this.peer = peer;
 
       let settled = false;
+      let guestReconnects = 0;
+      let reconnecting = false;
       const isStale = () => this.destroyed || this.sessionId !== session || this.peer !== peer;
 
       const clearJoinTimer = () => {
@@ -299,29 +332,48 @@ export class NetworkManager {
         }
       };
 
-      this.joinTimeout = window.setTimeout(() => {
-        this.joinTimeout = null;
-        if (!settled && !isStale()) {
-          settled = true;
-          this.callbacks.onStatus('error', `Room ${code} did not respond. Verify the code and host.`);
-          this.destroy();
-          resolve(false);
+      const attemptGuestReconnect = () => {
+        if (isStale() || reconnecting) return;
+        if (guestReconnects >= 2) {
+          this.callbacks.onDisconnectedFromHost();
+          return;
         }
-      }, 10000);
+        reconnecting = true;
+        guestReconnects += 1;
+        const delayMs = guestReconnects * 1400;
+        this.callbacks.onStatus(`Reconnecting to host (${guestReconnects}/2)...`);
+        if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = window.setTimeout(() => {
+          this.reconnectTimer = null;
+          if (isStale() || peer.destroyed) return;
+          try {
+            if (peer.disconnected) peer.reconnect();
+            const retryConn = peer.connect(`${PEER_PREFIX}${code}`, {
+              reliable: true,
+              serialization: 'json',
+            });
+            attachHostConn(retryConn, true);
+          } catch {
+            reconnecting = false;
+            this.callbacks.onDisconnectedFromHost();
+          }
+        }, delayMs);
+      };
 
-      peer.on('open', (id) => {
-        if (isStale()) return;
-        this.localPeerId = id;
-        const conn = peer.connect(`${PEER_PREFIX}${code}`, {
-          reliable: true,
-          serialization: 'json',
-        });
+      const attachHostConn = (conn: PeerDataConnection, isRetry: boolean) => {
         this.hostConn = conn;
+        let closedHandled = false;
 
         conn.on('open', () => {
           if (isStale() || this.hostConn !== conn) return;
           clearJoinTimer();
-          this.callbacks.onGuestConnected(code, id);
+          reconnecting = false;
+          guestReconnects = 0;
+          if (isRetry) {
+            this.callbacks.onStatus('connected');
+          } else {
+            this.callbacks.onGuestConnected(code, peer.id);
+          }
           this.sendToHost({
             type: 'hello',
             name: playerName,
@@ -339,34 +391,47 @@ export class NetworkManager {
 
         conn.on('data', (raw) => {
           if (isStale() || this.hostConn !== conn) return;
-          if (raw && typeof raw === 'object' && 'type' in raw) {
-            this.callbacks.onMessage('host', raw as NetMessage);
+          if (isValidNetMessage(raw)) {
+            this.callbacks.onMessage('host', raw);
           }
         });
 
-        conn.on('close', () => {
+        const handleConnLost = (errMsg: string) => {
+          if (closedHandled) return;
+          closedHandled = true;
           clearJoinTimer();
           if (isStale() || this.hostConn !== conn) return;
           if (!settled) {
             settled = true;
-            this.callbacks.onStatus('error', 'Host closed the connection.');
+            this.callbacks.onStatus('error', errMsg);
             resolve(false);
             return;
           }
-          this.callbacks.onDisconnectedFromHost();
-        });
+          attemptGuestReconnect();
+        };
 
-        conn.on('error', () => {
-          clearJoinTimer();
-          if (isStale() || this.hostConn !== conn) return;
-          if (!settled) {
-            settled = true;
-            this.callbacks.onStatus('error', `Could not connect to room ${code}.`);
-            resolve(false);
-            return;
-          }
-          this.callbacks.onDisconnectedFromHost();
+        conn.on('close', () => handleConnLost('Host closed the connection.'));
+        conn.on('error', () => handleConnLost(`Could not connect to room ${code}.`));
+      };
+
+      this.joinTimeout = window.setTimeout(() => {
+        this.joinTimeout = null;
+        if (!settled && !isStale()) {
+          settled = true;
+          this.callbacks.onStatus('error', `Room ${code} did not respond. Verify the code and host.`);
+          this.destroy();
+          resolve(false);
+        }
+      }, 10000);
+
+      peer.on('open', (id) => {
+        if (isStale() || settled) return;
+        this.localPeerId = id;
+        const conn = peer.connect(`${PEER_PREFIX}${code}`, {
+          reliable: true,
+          serialization: 'json',
         });
+        attachHostConn(conn, false);
       });
 
       peer.on('disconnected', () => {
@@ -388,6 +453,9 @@ export class NetworkManager {
         clearJoinTimer();
         if (isStale()) return;
         if (settled) {
+          if (reconnecting && err.type === 'peer-unavailable') {
+            this.callbacks.onDisconnectedFromHost();
+          }
           return;
         }
         settled = true;

@@ -2515,13 +2515,23 @@ export class ArenaRenderer {
         ? HERO_SKINS.find((s) => s.id === p.skinId) || null
         : null;
     const bodyColor = p.isZombie
-      ? p.zombieKind === 'brute'
-        ? '#65a30d'
-        : p.zombieKind === 'sprinter'
-          ? '#a3e635'
-          : '#84cc16'
+      ? p.zombieKind === 'boss'
+        ? '#ef4444'
+        : p.zombieKind === 'brute'
+          ? '#65a30d'
+          : p.zombieKind === 'spitter'
+            ? '#bef264'
+            : p.zombieKind === 'sprinter'
+              ? '#a3e635'
+              : '#84cc16'
       : skin?.color || hero.color;
-    const tintColor = p.isZombie ? '#1a2e05' : skin?.secondary || hero.darkTint;
+    const tintColor = p.isZombie
+      ? p.zombieKind === 'boss'
+        ? '#450a0a'
+        : p.zombieKind === 'spitter'
+          ? '#365314'
+          : '#1a2e05'
+      : skin?.secondary || hero.darkTint;
     const weapon = WEAPONS[p.weapon];
     const speed = Math.hypot(p.vx, p.vy);
     const moving = speed > 20;
@@ -2571,6 +2581,14 @@ export class ArenaRenderer {
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(0, 0, PLAYER_RADIUS + 7 + Math.sin(time * 18) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (p.zombieKind === 'boss') {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS * 1.62 + 7 + Math.sin(time * 8) * 3, 0, Math.PI * 2);
       ctx.stroke();
     }
 
@@ -2630,7 +2648,12 @@ export class ArenaRenderer {
       ctx.globalAlpha = 1;
     }
 
-    const scale = p.isZombie && p.zombieKind === 'brute' ? 1.25 : 1;
+    const scale =
+      p.isZombie && p.zombieKind === 'boss'
+        ? 1.62
+        : p.isZombie && p.zombieKind === 'brute'
+          ? 1.25
+          : 1;
     ctx.scale(scale, scale);
     ctx.fillStyle = p.hitFlashTimer > 0 ? '#ffffff' : tintColor;
     ctx.strokeStyle = p.hitFlashTimer > 0 ? '#ffffff' : bodyColor;
@@ -2639,6 +2662,67 @@ export class ArenaRenderer {
     ctx.roundRect(-13, -18, 22, 36, 10);
     ctx.fill();
     ctx.stroke();
+
+    // Distinct back/shoulder silhouettes for heroes & special zombies
+    if (p.isZombie && p.zombieKind === 'spitter') {
+      ctx.fillStyle = '#a3e635';
+      ctx.beginPath();
+      ctx.arc(-10, -7, 5, 0, Math.PI * 2);
+      ctx.arc(-10, 7, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.isZombie && p.zombieKind === 'boss') {
+      ctx.fillStyle = '#991b1b';
+      ctx.strokeStyle = '#fb923c';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(-16, -21, 14, 10, 3);
+      ctx.roundRect(-16, 11, 14, 10, 3);
+      ctx.fill();
+      ctx.stroke();
+    } else if (!p.isZombie && p.hitFlashTimer <= 0) {
+      if (p.heroId === 'commando') {
+        ctx.fillStyle = hero.accent;
+        ctx.fillRect(-7, -17, 5, 4);
+        ctx.fillRect(-7, 13, 5, 4);
+      } else if (p.heroId === 'cyborg') {
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(-11, -21, 15, 7, 2);
+        ctx.roundRect(-11, 14, 15, 7, 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.heroId === 'medic') {
+        ctx.fillStyle = '#065f46';
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.roundRect(-18, -8, 7, 16, 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (p.heroId === 'pyro') {
+        ctx.fillStyle = '#ea580c';
+        ctx.beginPath();
+        ctx.roundRect(-19, -11, 8, 9, 3);
+        ctx.roundRect(-19, 2, 8, 9, 3);
+        ctx.fill();
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(-16, -8, 2, 3);
+        ctx.fillRect(-16, 5, 2, 3);
+      } else if (p.heroId === 'volt') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(-8, -19, 3.2, 0, Math.PI * 2);
+        ctx.arc(-8, 19, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#e0f2fe';
+        ctx.beginPath();
+        ctx.arc(-8, -19, 1.5, 0, Math.PI * 2);
+        ctx.arc(-8, 19, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     if (p.weapon === 'rifle') {
       ctx.fillStyle = '#1e293b';
@@ -2747,23 +2831,56 @@ export class ArenaRenderer {
     ctx.fill();
     if (useBlur) ctx.shadowBlur = 0;
 
-    if (p.heroId === 'medic') {
+    if (p.zombieKind === 'boss') {
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.moveTo(1, -13);
+      ctx.lineTo(13, -18);
+      ctx.lineTo(7, -8);
+      ctx.closePath();
+      ctx.moveTo(1, 13);
+      ctx.lineTo(13, 18);
+      ctx.lineTo(7, 8);
+      ctx.closePath();
+      ctx.fill();
+    } else if (!p.isZombie && p.heroId === 'medic') {
       ctx.fillStyle = '#34d399';
       ctx.fillRect(-5, -2, 7, 4);
       ctx.fillRect(-3.5, -4, 4, 8);
+    } else if (!p.isZombie && p.heroId === 'shadow') {
+      ctx.fillStyle = '#1e1b4b';
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-14, 0);
+      ctx.lineTo(-4, -9);
+      ctx.lineTo(-4, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e879f9';
+      ctx.beginPath();
+      ctx.arc(7, -3.5, 1.9, 0, Math.PI * 2);
+      ctx.arc(7, 3.5, 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (!p.isZombie && p.heroId === 'cyborg') {
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(7.5, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
 
-    const barW = 46;
-    const barY = -36;
+    const barW = p.zombieKind === 'boss' ? 76 : 46;
+    const barY = p.zombieKind === 'boss' ? -52 : -36;
     ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
     ctx.beginPath();
     ctx.roundRect(-barW / 2 - 1, barY - 1, barW + 2, 7, 3);
     ctx.fill();
 
     const hpPct = Math.max(0, Math.min(1, p.hp / p.maxHp));
-    ctx.fillStyle = hpPct > 0.5 ? '#34d399' : hpPct > 0.25 ? '#fbbf24' : '#fb7185';
+    ctx.fillStyle = p.zombieKind === 'boss' ? '#ef4444' : hpPct > 0.5 ? '#34d399' : hpPct > 0.25 ? '#fbbf24' : '#fb7185';
     ctx.beginPath();
     ctx.roundRect(-barW / 2, barY, barW * hpPct, 5, 2.5);
     ctx.fill();

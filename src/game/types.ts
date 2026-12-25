@@ -85,7 +85,8 @@ export type AnnouncerType =
   | 'COMEBACK'
   | 'WAVE_CLEAR'
   | 'ULTIMATE'
-  | 'LEVEL_UP';
+  | 'LEVEL_UP'
+  | 'BOSS_INCOMING';
 
 export type ChaosEventType =
   | 'SUPPLY_DROP'
@@ -430,7 +431,7 @@ export interface PlayerState {
   isHost: boolean;
   isBot?: boolean;
   isZombie?: boolean;
-  zombieKind?: 'walker' | 'sprinter' | 'brute';
+  zombieKind?: 'walker' | 'sprinter' | 'brute' | 'spitter' | 'boss';
   botPersonality?: BotPersonality;
   deviceType?: DeviceType;
   team: TeamId;
@@ -573,6 +574,7 @@ export interface LobbyMember {
   name: string;
   heroId: HeroId;
   isHost: boolean;
+  ready?: boolean;
   deviceType?: DeviceType;
   team?: TeamId;
   skinId?: SkinId;
@@ -809,6 +811,7 @@ export type NetMessage =
   | { type: 'start_match'; mapId: MapId; matchMode?: MatchMode; mutator?: ActiveMutatorId }
   | { type: 'rematch'; mapId: MapId; matchMode?: MatchMode; mutator?: ActiveMutatorId }
   | { type: 'input'; payload: InputPayload }
+  | { type: 'set_ready'; ready: boolean }
   | { type: 'emote'; emote: EmoteType }
   | { type: 'select_perk'; perk: PerkId }
   | { type: 'snapshot'; data: WorldSnapshot }
@@ -830,6 +833,9 @@ export interface HudSnapshot {
   kothContested: boolean;
   zombieWave: number;
   zombiesRemaining: number;
+  bossName?: string | null;
+  bossHp?: number;
+  bossMaxHp?: number;
   matchTime: number;
   matchAwards: MatchAward[];
   hasReplay: boolean;

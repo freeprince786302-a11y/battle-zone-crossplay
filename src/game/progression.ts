@@ -36,7 +36,18 @@ export const KILL_EFFECTS: CosmeticItem<KillEffectId>[] = [
 export interface DailyQuest {
   id: string;
   label: string;
-  metric: 'kills' | 'wins' | 'matches' | 'damage' | 'railgun' | 'koth' | 'zombie_wave';
+  metric:
+    | 'kills'
+    | 'wins'
+    | 'matches'
+    | 'damage'
+    | 'railgun'
+    | 'koth'
+    | 'zombie_wave'
+    | 'boss_kills'
+    | 'abilities'
+    | 'tdm'
+    | 'last_stand';
   target: number;
   progress: number;
   reward: number;
@@ -60,6 +71,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'zombie_5', name: 'Outlast', desc: 'Reach Zombie Wave 5', color: '#a3e635', reward: 150 },
   { id: 'collector', name: 'Style Icon', desc: 'Unlock 3 cosmetics', color: '#22d3ee', reward: 150 },
   { id: 'matches_10', name: 'Veteran', desc: 'Play 10 matches', color: '#94a3b8', reward: 120 },
+  { id: 'boss_slayer', name: 'Titan Slayer', desc: 'Defeat a Cyber Titan boss', color: '#f43f5e', reward: 180 },
+  { id: 'ability_pro', name: 'Tactician', desc: 'Use hero abilities 15 times', color: '#818cf8', reward: 120 },
+  { id: 'level_5', name: 'Rising Star', desc: 'Reach Account Level 5', color: '#38bdf8', reward: 160 },
+  { id: 'level_10', name: 'Apex Legend', desc: 'Reach Account Level 10', color: '#facc15', reward: 300 },
 ];
 
 export interface ProgressionData {
@@ -86,6 +101,10 @@ export interface ProgressionData {
   achievements: string[];
   dailyDate: string;
   dailyQuests: DailyQuest[];
+  bossKills?: number;
+  totalAbilitiesUsed?: number;
+  lastLoginDate?: string;
+  loginStreak?: number;
 }
 
 const STORAGE_KEY = 'bzm_progression_v2';
@@ -101,6 +120,16 @@ export function getAccountXpForLevel(level: number): number {
   return 180 + (level - 1) * 90;
 }
 
+export function getRankTitle(level: number): string {
+  if (level >= 15) return 'Apex Legend';
+  if (level >= 10) return 'Warlord';
+  if (level >= 7) return 'Specter';
+  if (level >= 5) return 'Vanguard';
+  if (level >= 3) return 'Striker';
+  if (level >= 2) return 'Operative';
+  return 'Recruit';
+}
+
 function generateDailyQuests(dateStr: string): DailyQuest[] {
   let seed = 0;
   for (let i = 0; i < dateStr.length; i++) {
@@ -114,6 +143,10 @@ function generateDailyQuests(dateStr: string): DailyQuest[] {
     { id: 'q_rail', label: 'Get 3 Railgun kills', metric: 'railgun', target: 3, reward: 110 },
     { id: 'q_koth', label: 'Play King of the Hill', metric: 'koth', target: 1, reward: 80 },
     { id: 'q_zomb', label: 'Reach Zombie Wave 3', metric: 'zombie_wave', target: 3, reward: 100 },
+    { id: 'q_boss', label: 'Defeat 1 Cyber Titan', metric: 'boss_kills', target: 1, reward: 140 },
+    { id: 'q_abil', label: 'Use hero abilities 6 times', metric: 'abilities', target: 6, reward: 85 },
+    { id: 'q_tdm', label: 'Play a Team 2v2 match', metric: 'tdm', target: 1, reward: 80 },
+    { id: 'q_br', label: 'Play a Last Stand match', metric: 'last_stand', target: 1, reward: 85 },
   ];
   const picked: DailyQuest[] = [];
   const used = new Set<number>();
@@ -153,6 +186,10 @@ function createDefaultProgression(): ProgressionData {
     achievements: [],
     dailyDate: date,
     dailyQuests: generateDailyQuests(date),
+    bossKills: 0,
+    totalAbilitiesUsed: 0,
+    lastLoginDate: date,
+    loginStreak: 1,
   };
 }
 
@@ -180,11 +217,28 @@ export function loadProgression(): ProgressionData {
       heroPlays: parsed.heroPlays && typeof parsed.heroPlays === 'object' ? parsed.heroPlays : {},
       weaponKills:
         parsed.weaponKills && typeof parsed.weaponKills === 'object' ? parsed.weaponKills : {},
+      bossKills: typeof parsed.bossKills === 'number' ? parsed.bossKills : 0,
+      totalAbilitiesUsed: typeof parsed.totalAbilitiesUsed === 'number' ? parsed.totalAbilitiesUsed : 0,
+      lastLoginDate: typeof parsed.lastLoginDate === 'string' ? parsed.lastLoginDate : '',
+      loginStreak: typeof parsed.loginStreak === 'number' ? parsed.loginStreak : 0,
     };
+    let dirty = false;
     if (merged.dailyDate !== date || !Array.isArray(merged.dailyQuests) || merged.dailyQuests.length === 0) {
       merged.dailyDate = date;
       merged.dailyQuests = generateDailyQuests(date);
+      dirty = true;
     }
+    if (merged.lastLoginDate !== date) {
+      const yesterday = new Date(Date.now() - 86400000);
+      const yKey = `${yesterday.getUTCFullYear()}-${String(yesterday.getUTCMonth() + 1).padStart(2, '0')}-${String(
+        yesterday.getUTCDate()
+      ).padStart(2, '0')}`;
+      merged.loginStreak = merged.lastLoginDate === yKey ? (merged.loginStreak ?? 0) + 1 : 1;
+      merged.lastLoginDate = date;
+      merged.coins += Math.min(75, 20 + merged.loginStreak * 5);
+      dirty = true;
+    }
+    if (dirty) saveProgression(merged);
     return merged;
   } catch {
     return fallback;
@@ -210,6 +264,8 @@ export interface MatchSummaryInput {
   mode: MatchMode;
   zombieWave: number;
   railgunKills: number;
+  bossKills?: number;
+  abilitiesUsed?: number;
 }
 
 export function recordMatchResult(summary: MatchSummaryInput): {
@@ -227,6 +283,8 @@ export function recordMatchResult(summary: MatchSummaryInput): {
   data.bestKillStreak = Math.max(data.bestKillStreak, summary.bestStreak);
   data.bestZombieWave = Math.max(data.bestZombieWave, summary.zombieWave);
   data.heroPlays[summary.heroId] = (data.heroPlays[summary.heroId] ?? 0) + 1;
+  data.bossKills = (data.bossKills ?? 0) + (summary.bossKills ?? 0);
+  data.totalAbilitiesUsed = (data.totalAbilitiesUsed ?? 0) + (summary.abilitiesUsed ?? 0);
   if (summary.railgunKills > 0) {
     data.weaponKills.railgun = (data.weaponKills.railgun ?? 0) + summary.railgunKills;
   }
@@ -264,6 +322,14 @@ export function recordMatchResult(summary: MatchSummaryInput): {
     else if (q.metric === 'koth' && summary.mode === 'koth') q.progress = Math.min(q.target, q.progress + 1);
     else if (q.metric === 'zombie_wave' && summary.mode === 'zombie') {
       q.progress = Math.min(q.target, Math.max(q.progress, summary.zombieWave));
+    } else if (q.metric === 'boss_kills') {
+      q.progress = Math.min(q.target, q.progress + (summary.bossKills ?? 0));
+    } else if (q.metric === 'abilities') {
+      q.progress = Math.min(q.target, q.progress + (summary.abilitiesUsed ?? 0));
+    } else if (q.metric === 'tdm' && summary.mode === 'tdm') {
+      q.progress = Math.min(q.target, q.progress + 1);
+    } else if (q.metric === 'last_stand' && summary.mode === 'last_stand') {
+      q.progress = Math.min(q.target, q.progress + 1);
     }
   }
 
@@ -288,6 +354,10 @@ export function recordMatchResult(summary: MatchSummaryInput): {
   tryUnlock('zombie_5', data.bestZombieWave >= 5);
   tryUnlock('collector', unlockedCosmeticCount >= 3);
   tryUnlock('matches_10', data.totalMatches >= 10);
+  tryUnlock('boss_slayer', (data.bossKills ?? 0) >= 1);
+  tryUnlock('ability_pro', (data.totalAbilitiesUsed ?? 0) >= 15);
+  tryUnlock('level_5', data.level >= 5);
+  tryUnlock('level_10', data.level >= 10);
 
   saveProgression(data);
   return { data, earnedXp, earnedCoins, leveledUp, newAchievements };

@@ -1,5 +1,5 @@
 /* Battle Zone Crossplay - Safe Network-First Service Worker */
-const CACHE_NAME = 'battlezone-crossplay-v2';
+const CACHE_NAME = 'battlezone-crossplay-v3';
 
 const APP_SHELL = [
   '/',
@@ -8,12 +8,24 @@ const APP_SHELL = [
   '/icons/icon.svg',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
+  '/icons/icon-192-maskable.png',
+  '/icons/icon-512-maskable.png',
   '/icons/apple-touch-icon.png',
+  '/src/assets/images/hero_commando_1797840257969.jpg',
+  '/src/assets/images/hero_cyborg_1797840258188.jpg',
+  '/src/assets/images/hero_medic_1797840260996.jpg',
+  '/src/assets/images/hero_shadow_1797840257785.jpg',
+  '/src/assets/images/lobby_arena_bg_1797840260625.jpg',
 ];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(precache());
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 // Saves the app shell plus the hashed JS/CSS files that index.html points to

@@ -1,18 +1,30 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { LobbyScreen } from './components/LobbyScreen';
-import { ProfileModal } from './components/ProfileModal';
 import { TouchControls } from './components/TouchControls';
-import { MatchRewardsBanner, VictoryScreen } from './components/VictoryScreen';
+import { TutorialOverlay, TutorialProgress } from './components/TutorialOverlay';
+import type { MatchRewardsBanner } from './components/VictoryScreen';
 import { gameAudio } from './game/audio';
 import {
   BASE_WEAPON_ORDER,
   DASH_COOLDOWN,
   GRENADE_COOLDOWN,
   HEROES,
+  ROOM_ALPHABET,
   WEAPONS,
 } from './game/constants';
+
+const ProfileModal = lazy(() =>
+  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const VictoryScreen = lazy(() =>
+  import('./components/VictoryScreen').then((m) => ({ default: m.VictoryScreen }))
+);
 import { GameEngine } from './game/engine';
+import { setHapticsEnabled } from './game/haptics';
 import {
   ProgressionData,
   claimDailyQuest,
@@ -20,6 +32,7 @@ import {
   recordMatchResult,
   selectOrBuyCosmetic,
 } from './game/progression';
+import { GameSettings, getShakeScale, loadSettings, saveSettings } from './game/settings';
 import { useIsPortrait } from './game/viewport';
 import {
   BotDifficulty,
@@ -160,7 +173,34 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [progression, setProgression] = useState<ProgressionData>(() => loadProgression());
   const [profileOpen, setProfileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [tutorialProgress, setTutorialProgress] = useState<TutorialProgress>({
+    moved: false,
+    fired: false,
+    dashed: false,
+    ability: false,
+  });
   const [lastRewards, setLastRewards] = useState<MatchRewardsBanner | null>(null);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [updateWorker, setUpdateWorker] = useState<ServiceWorker | null>(null);
+  const [initialJoinCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const raw = new URLSearchParams(window.location.search).get('room') || '';
+      const clean = raw
+        .toUpperCase()
+        .split('')
+        .filter((ch) => ROOM_ALPHABET.includes(ch))
+        .join('')
+        .slice(0, 4);
+      return clean.length === 4 ? clean : '';
+    } catch {
+      return '';
+    }
+  });
 
   const [showTouchHud, setShowTouchHud] = useState<boolean>(() => {
     try {
@@ -272,6 +312,8 @@ export default function App() {
           mode: summary.mode,
           zombieWave: summary.zombieWave,
           railgunKills: summary.isRailgunKills,
+          bossKills: summary.bossKills,
+          abilitiesUsed: summary.abilitiesUsed,
         });
         setProgression(res.data);
         setLastRewards({
@@ -286,6 +328,7 @@ export default function App() {
     engineRef.current = engine;
     engine.setGraphicsQuality(graphicsQuality);
     engine.setBotDifficulty(botDifficulty);
+    engine.setShakeScale(getShakeScale(settings.shakeLevel));
     engine.setCosmetics(
       progression.selectedSkin,
       progression.selectedTrail,
@@ -321,6 +364,81 @@ export default function App() {
       progression.selectedKillEffect
     );
   }, [progression.selectedSkin, progression.selectedTrail, progression.selectedKillEffect]);
+
+  useEffect(() => {
+    gameAudio.setSfxVolume(settings.sfxVolume);
+    gameAudio.setMusicVolume(settings.musicVolume);
+    setHapticsEnabled(settings.vibration);
+    engineRef.current?.setShakeScale(getShakeScale(settings.shakeLevel));
+  }, [settings.sfxVolume, settings.musicVolume, settings.vibration, settings.shakeLevel]);
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    const onSwUpdate = (e: Event) => {
+      const worker = (e as CustomEvent<{ worker?: ServiceWorker }>).detail?.worker;
+      if (worker) setUpdateWorker(worker);
+    };
+    const onControllerChange = () => {
+      window.location.reload();
+    };
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('bz-sw-update', onSwUpdate);
+    navigator.serviceWorker?.addEventListener('controllerchange', onControllerChange);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('bz-sw-update', onSwUpdate);
+      navigator.serviceWorker?.removeEventListener('controllerchange', onControllerChange);
+    };
+  }, []);
+
+  const showTutorial = phase === 'PLAYING' && role === 'practice' && !settings.tutorialDone && !hud.replaying;
+
+  const markTutorialStep = useCallback((step: keyof TutorialProgress) => {
+    setTutorialProgress((prev) => (prev[step] ? prev : { ...prev, [step]: true }));
+  }, []);
+
+  useEffect(() => {
+    if (!showTutorial) return;
+    if (
+      tutorialProgress.moved &&
+      tutorialProgress.fired &&
+      tutorialProgress.dashed &&
+      tutorialProgress.ability
+    ) {
+      setSettings((prev) => {
+        const next = { ...prev, tutorialDone: true };
+        saveSettings(next);
+        return next;
+      });
+    }
+  }, [showTutorial, tutorialProgress]);
+
+  useEffect(() => {
+    if (!showTutorial) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (k === 'w' || k === 'a' || k === 's' || k === 'd' || k.startsWith('arrow')) {
+        markTutorialStep('moved');
+      } else if (k === ' ' || k === 'shift') {
+        markTutorialStep('dashed');
+      } else if (k === 'e') {
+        markTutorialStep('ability');
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('[data-ui-control="true"]')) return;
+      markTutorialStep('fired');
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown);
+    };
+  }, [showTutorial, markTutorialStep]);
 
   useEffect(() => {
     engineRef.current?.resize(true);
@@ -468,6 +586,29 @@ export default function App() {
     setMuted(gameAudio.toggleMute());
   };
 
+  const handleSettingsChange = useCallback((next: GameSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  const handleSkipTutorial = useCallback(() => {
+    setSettings((prev) => {
+      const next = { ...prev, tutorialDone: true };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
+  const handleReplayTutorial = useCallback(() => {
+    setTutorialProgress({ moved: false, fired: false, dashed: false, ability: false });
+    setSettings((prev) => {
+      const next = { ...prev, tutorialDone: false };
+      saveSettings(next);
+      return next;
+    });
+    setSettingsOpen(false);
+  }, []);
+
   const handleCreateRoom = () => {
     setConnectionError(null);
     setLastRewards(null);
@@ -500,6 +641,15 @@ export default function App() {
     engineRef.current?.startHostMatch();
   };
 
+  const handleToggleReady = useCallback(() => {
+    engineRef.current?.toggleReady();
+  }, []);
+
+  const handleApplyUpdate = useCallback(() => {
+    if (!updateWorker) return;
+    updateWorker.postMessage({ type: 'SKIP_WAITING' });
+  }, [updateWorker]);
+
   const handlePlayAgain = () => {
     setLastRewards(null);
     engineRef.current?.playAgain();
@@ -518,28 +668,33 @@ export default function App() {
   }, []);
 
   const handleTouchMove = useCallback((dx: number, dy: number) => {
+    if (Math.hypot(dx, dy) > 0.25) markTutorialStep('moved');
     engineRef.current?.setTouchMove(dx, dy);
-  }, []);
+  }, [markTutorialStep]);
 
   const handleTouchAimVector = useCallback((active: boolean, dx: number, dy: number) => {
     engineRef.current?.setTouchAimVector(active, dx, dy);
   }, []);
 
   const handleTouchFireChange = useCallback((firing: boolean) => {
+    if (firing) markTutorialStep('fired');
     engineRef.current?.setTouchFiring(firing);
-  }, []);
+  }, [markTutorialStep]);
 
   const handleTouchTapShot = useCallback(() => {
+    markTutorialStep('fired');
     engineRef.current?.triggerTapShot();
-  }, []);
+  }, [markTutorialStep]);
 
   const handleTouchDash = useCallback(() => {
+    markTutorialStep('dashed');
     engineRef.current?.triggerDash();
-  }, []);
+  }, [markTutorialStep]);
 
   const handleTouchAbility = useCallback(() => {
+    markTutorialStep('ability');
     engineRef.current?.triggerAbility();
-  }, []);
+  }, [markTutorialStep]);
 
   const handleTouchUlt = useCallback(() => {
     engineRef.current?.triggerUlt();
@@ -586,6 +741,8 @@ export default function App() {
             phase={phase}
             role={role}
             roomCode={roomCode}
+            localPeerId={hud.localId}
+            initialJoinCode={initialJoinCode}
             members={members}
             playerName={playerName}
             selectedHero={selectedHero}
@@ -607,6 +764,7 @@ export default function App() {
             onToggleMute={handleToggleMute}
             onRequestFullscreen={() => void toggleFullscreenSafe()}
             onOpenProfile={() => setProfileOpen(true)}
+            onOpenSettings={() => setSettingsOpen(true)}
             onNameChange={handleNameChange}
             onHeroSelect={handleHeroSelect}
             onMapSelect={handleMapSelect}
@@ -616,6 +774,7 @@ export default function App() {
             onCreateRoom={handleCreateRoom}
             onJoinRoom={handleJoinRoom}
             onStartMatch={handleStartMatch}
+            onToggleReady={handleToggleReady}
             onPractice={handlePractice}
             onLeaveRoom={handleLeave}
           />
@@ -624,12 +783,14 @@ export default function App() {
 
       {/* Profile, Loadout Shop, Daily Quests & Achievements Modal */}
       {profileOpen && (phase === 'LOBBY' || phase === 'STAGING') && (
-        <ProfileModal
-          progression={progression}
-          onClose={() => setProfileOpen(false)}
-          onClaimQuest={handleClaimQuest}
-          onCosmeticAction={handleCosmeticAction}
-        />
+        <Suspense fallback={null}>
+          <ProfileModal
+            progression={progression}
+            onClose={() => setProfileOpen(false)}
+            onClaimQuest={handleClaimQuest}
+            onCosmeticAction={handleCosmeticAction}
+          />
+        </Suspense>
       )}
 
       {/* Active Match HUD + Automatic Dual Controls (PC + optional/auto Touch HUD) */}
@@ -646,11 +807,19 @@ export default function App() {
             onCycleQuality={handleCycleQuality}
             onToggleTouchHud={handleToggleTouchHud}
             onToggleMute={handleToggleMute}
+            onOpenSettings={() => setSettingsOpen(true)}
             onLeave={handleLeave}
             onSelectPerk={handleSelectPerk}
             onEmote={handleEmote}
             onStopReplay={handleStopReplay}
           />
+          {showTutorial && (
+            <TutorialOverlay
+              progress={tutorialProgress}
+              isTouch={showTouchHud}
+              onSkip={handleSkipTutorial}
+            />
+          )}
           {showTouchHud && !hud.replaying && (
             <TouchControls
               rotated={isPortrait}
@@ -686,14 +855,16 @@ export default function App() {
 
       {/* Match Victory / Defeat Overlay */}
       {phase === 'GAME_OVER' && !hud.replaying && (
-        <VictoryScreen
-          hud={hud}
-          rotated={isPortrait}
-          rewards={lastRewards}
-          onPlayAgain={handlePlayAgain}
-          onWatchReplay={() => engineRef.current?.startReplay()}
-          onBackToLobby={handleLeave}
-        />
+        <Suspense fallback={null}>
+          <VictoryScreen
+            hud={hud}
+            rotated={isPortrait}
+            rewards={lastRewards}
+            onPlayAgain={handlePlayAgain}
+            onWatchReplay={() => engineRef.current?.startReplay()}
+            onBackToLobby={handleLeave}
+          />
+        </Suspense>
       )}
 
       {/* Kill Cam Replay Controls when replaying from VictoryScreen */}
@@ -713,6 +884,45 @@ export default function App() {
             className="flex h-7 items-center rounded-full bg-slate-800 px-3 text-[11px] font-bold text-white hover:bg-slate-700 active:scale-95"
           >
             Exit
+          </button>
+        </div>
+      )}
+      {/* Settings Modal (accessible from Lobby and in-match HUD) */}
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={settings}
+            onChange={handleSettingsChange}
+            onReplayTutorial={handleReplayTutorial}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {/* Subtle Offline Banner (solo modes remain playable via Service Worker cache) */}
+      {!isOnline && (
+        <div
+          className="pointer-events-none fixed left-3 z-50 flex items-center gap-1.5 rounded-lg bg-amber-500/95 px-2.5 py-1 text-[11px] font-bold text-slate-950 shadow-lg"
+          style={{ bottom: 'calc(12px + var(--safe-bottom, 0px))' }}
+        >
+          <span className="h-2 w-2 animate-pulse rounded-full bg-slate-950" />
+          Offline · Solo modes ready
+        </div>
+      )}
+
+      {/* Non-blocking App Update Ready banner (shown outside active matches) */}
+      {updateWorker && phase !== 'PLAYING' && (
+        <div
+          className="pointer-events-auto fixed right-3 z-50 flex items-center gap-2 rounded-xl bg-slate-900/95 px-3 py-2 text-xs font-bold text-cyan-200 ring-1 ring-cyan-400/55 shadow-lg backdrop-blur-md"
+          style={{ bottom: 'calc(12px + var(--safe-bottom, 0px))' }}
+        >
+          <span>Update ready</span>
+          <button
+            type="button"
+            onClick={handleApplyUpdate}
+            className="rounded-lg bg-cyan-400 px-2.5 py-1 text-[11px] font-extrabold text-slate-950 hover:bg-cyan-300 active:scale-95"
+          >
+            Reload
           </button>
         </div>
       )}

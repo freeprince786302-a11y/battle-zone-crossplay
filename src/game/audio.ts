@@ -21,6 +21,7 @@ const ANNOUNCER_CHORDS: Record<AnnouncerType, number[]> = {
   WAVE_CLEAR: [392, 493.88, 587.33, 783.99, 987.77],
   ULTIMATE: [293.66, 440, 587.33, 880],
   LEVEL_UP: [523.25, 659.25, 783.99, 1046.5],
+  BOSS_INCOMING: [146.83, 138.59, 130.81, 110],
 };
 
 const ANNOUNCER_LINES: Record<AnnouncerType, string> = {
@@ -44,6 +45,7 @@ const ANNOUNCER_LINES: Record<AnnouncerType, string> = {
   WAVE_CLEAR: 'Wave cleared!',
   ULTIMATE: 'Ultimate activated!',
   LEVEL_UP: 'Level up!',
+  BOSS_INCOMING: 'Warning! Cyber Titan approaching!',
 };
 
 const BASS_PATTERN = [55, 55, 65.41, 55, 73.42, 55, 61.74, 65.41];
@@ -65,6 +67,8 @@ class GameAudio {
   private sfxGain: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private muted = false;
+  private sfxVolume = 0.85;
+  private musicVolume = 0.24;
   private lowPower = false;
   private musicPlaying = false;
   private musicTimer: number | null = null;
@@ -123,11 +127,11 @@ class GameAudio {
       this.masterGain.connect(this.ctx.destination);
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.88;
+      this.sfxGain.gain.value = this.sfxVolume;
       this.sfxGain.connect(this.masterGain);
 
       this.musicGain = this.ctx.createGain();
-      this.musicGain.gain.value = 0.2;
+      this.musicGain.gain.value = this.musicVolume;
       this.musicGain.connect(this.masterGain);
 
       this.createNoiseBuffer();
@@ -139,6 +143,28 @@ class GameAudio {
 
   public isMuted(): boolean {
     return this.muted;
+  }
+
+  public getSfxVolume(): number {
+    return this.sfxVolume;
+  }
+
+  public getMusicVolume(): number {
+    return this.musicVolume;
+  }
+
+  public setSfxVolume(value: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, value));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.025);
+    }
+  }
+
+  public setMusicVolume(value: number): void {
+    this.musicVolume = Math.max(0, Math.min(1, value));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setTargetAtTime(this.musicVolume, this.ctx.currentTime, 0.025);
+    }
   }
 
   public toggleMute(): boolean {

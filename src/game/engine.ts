@@ -260,6 +260,8 @@ export interface MatchResultSummary {
   mode: MatchMode;
   zombieWave: number;
   isRailgunKills: number;
+  bossKills: number;
+  abilitiesUsed: number;
 }
 
 export interface EngineCallbacks {
@@ -363,6 +365,7 @@ export class GameEngine {
   private cameraX = ARENA_WIDTH / 2;
   private cameraY = ARENA_HEIGHT / 2;
   private shakeMag = 0;
+  private shakeScale = 1;
   private damageFlash = 0;
   private hitMarkerTimer = 0;
   private hitMarkerKill = false;
@@ -380,6 +383,8 @@ export class GameEngine {
   private matchAwards: MatchAward[] = [];
   private matchResultSent = false;
   private localRailgunKills = 0;
+  private localBossKills = 0;
+  private localAbilitiesUsed = 0;
   private musicIntensity = 0;
 
   // Input
@@ -420,6 +425,7 @@ export class GameEngine {
   private hazardCounter = 0;
   private lastSnapshotAt = 0;
   private snapshotStalled = false;
+  private lastSentFiring = false;
   private safeAreaProbe: HTMLDivElement | null = null;
   private seenPlayersSet = new Set<string>();
   private pickupByIdCache = new Map<string, Pickup>();
@@ -535,6 +541,7 @@ export class GameEngine {
             name: this.localName,
             heroId: this.localHeroId,
             isHost: true,
+            ready: true,
             deviceType: this.localDevice,
             team: 0,
             skinId: this.localSkinId,
@@ -696,6 +703,49 @@ export class GameEngine {
 
   public setBotDifficulty(diff: BotDifficulty): void {
     this.botDifficulty = diff;
+  }
+
+  public setShakeScale(scale: number): void {
+    this.shakeScale = clamp(scale, 0, 1);
+    if (this.shakeScale <= 0) this.shakeMag = 0;
+  }
+
+  public toggleReady(): void {
+    const me = this.lobbyMembers.find((m) => m.id === this.localId);
+    if (!me) return;
+    const nextReady = !me.ready;
+    if (this.role === 'host') {
+      me.ready = nextReady;
+      this.net.broadcast({
+        type: 'lobby_update',
+        lobby: [...this.lobbyMembers],
+        phase: this.phase,
+        mapId: this.mapId,
+        matchMode: this.matchMode,
+        mutator: this.mutatorSetting,
+      });
+      this.callbacks.onLobbyUpdate(
+        [...this.lobbyMembers],
+        this.phase,
+        this.roomCode,
+        this.role,
+        this.mapId,
+        this.matchMode,
+        this.mutatorSetting
+      );
+    } else if (this.role === 'guest') {
+      me.ready = nextReady;
+      this.net.sendToHost({ type: 'set_ready', ready: nextReady });
+      this.callbacks.onLobbyUpdate(
+        [...this.lobbyMembers],
+        this.phase,
+        this.roomCode,
+        this.role,
+        this.mapId,
+        this.matchMode,
+        this.mutatorSetting
+      );
+    }
   }
 
   public setMatchMode(mode: MatchMode): void {
@@ -1333,19 +1383,33 @@ export class GameEngine {
     };
   }
 
-  private spawnZombie(kind: 'walker' | 'sprinter' | 'brute'): void {
+  private spawnZombie(kind: 'walker' | 'sprinter' | 'brute' | 'spitter' | 'boss'): void {
     const edge = Math.floor(Math.random() * 4);
     const x =
       edge === 0 ? 48 : edge === 1 ? ARENA_WIDTH - 48 : 100 + Math.random() * (ARENA_WIDTH - 200);
     const y =
       edge === 2 ? 48 : edge === 3 ? ARENA_HEIGHT - 48 : 100 + Math.random() * (ARENA_HEIGHT - 200);
     const scale = 1 + (this.zombieWave - 1) * 0.14;
-    const hp = Math.round((kind === 'brute' ? 145 : kind === 'sprinter' ? 42 : 68) * scale);
+    const hp =
+      kind === 'boss'
+        ? Math.round(520 * (1 + Math.max(0, this.zombieWave - 3) * 0.22))
+        : Math.round(
+            (kind === 'brute' ? 145 : kind === 'spitter' ? 54 : kind === 'sprinter' ? 42 : 68) * scale
+          );
     const id = `zmb-${++this.hazardCounter}`;
     this.players.set(id, {
       id,
-      name: kind === 'brute' ? 'BRUTE' : kind === 'sprinter' ? 'SPRINTER' : 'ZOMBIE',
-      heroId: kind === 'brute' ? 'pyro' : kind === 'sprinter' ? 'volt' : 'shadow',
+      name:
+        kind === 'boss'
+          ? 'CYBER TITAN'
+          : kind === 'brute'
+            ? 'BRUTE'
+            : kind === 'spitter'
+              ? 'SPITTER'
+              : kind === 'sprinter'
+                ? 'SPRINTER'
+                : 'ZOMBIE',
+      heroId: kind === 'boss' ? 'cyborg' : kind === 'brute' ? 'pyro' : kind === 'sprinter' ? 'volt' : 'shadow',
       isHost: false,
       isBot: true,
       isZombie: true,
@@ -1383,8 +1447,8 @@ export class GameEngine {
       dashCooldown: 0,
       dashActiveTimer: 0,
       dashAngle: 0,
-      abilityCooldown: 999,
-      abilityMaxCooldown: 999,
+      abilityCooldown: kind === 'boss' ? 4.2 : 999,
+      abilityMaxCooldown: kind === 'boss' ? 4.2 : 999,
       ultCharge: 0,
       cloakTimer: 0,
       burnTimer: 0,
@@ -1407,9 +1471,22 @@ export class GameEngine {
       bestStreak: 0,
       survivalTime: 0,
       recentKills: [],
-      botFireTimer: 0.4,
+      botFireTimer: kind === 'boss' ? 1.8 : 1.0,
     });
-    this.spawnBurst(x, y, '#84cc16', 8, 120, 'smoke');
+    if (kind === 'boss') {
+      this.spawnBurst(x, y, '#ef4444', 22, 260, 'fire');
+      this.spawnBurst(x, y, '#84cc16', 14, 180, 'smoke');
+      haptic([24, 32, 24]);
+      this.emitGameEvent({
+        kind: 'announcement',
+        announcerType: 'BOSS_INCOMING',
+        title: 'BOSS: CYBER TITAN',
+        subtitle: `WAVE ${this.zombieWave}`,
+        color: '#ef4444',
+      });
+    } else {
+      this.spawnBurst(x, y, '#84cc16', 8, 120, 'smoke');
+    }
   }
 
   private initMatchState(addBots: boolean): void {
@@ -1469,6 +1546,8 @@ export class GameEngine {
     this.matchAwards = [];
     this.matchResultSent = false;
     this.localRailgunKills = 0;
+    this.localBossKills = 0;
+    this.localAbilitiesUsed = 0;
     this.musicIntensity = 0;
     this.hudEmitAccum = 0;
     this.snapshotAccum = 0;
@@ -1541,6 +1620,7 @@ export class GameEngine {
             name: cleanName,
             heroId: HEROES[msg.heroId] ? msg.heroId : 'commando',
             isHost: false,
+            ready: false,
             deviceType: msg.deviceType === 'mob' ? 'mob' : 'pc',
             team: assignedTeam,
             skinId: msg.skinId || 'default',
@@ -1637,6 +1717,28 @@ export class GameEngine {
           sender.activeEmote = { emote: msg.emote, timer: EMOTE_DURATION, maxTimer: EMOTE_DURATION };
           this.emitGameEvent({ kind: 'emote', targetId: fromPeerId, emote: msg.emote });
         }
+      } else if (msg.type === 'set_ready') {
+        const member = this.lobbyMembers.find((m) => m.id === fromPeerId);
+        if (member) {
+          member.ready = msg.ready === true;
+          this.net.broadcast({
+            type: 'lobby_update',
+            lobby: [...this.lobbyMembers],
+            phase: this.phase,
+            mapId: this.mapId,
+            matchMode: this.matchMode,
+            mutator: this.mutatorSetting,
+          });
+          this.callbacks.onLobbyUpdate(
+            [...this.lobbyMembers],
+            this.phase,
+            this.roomCode,
+            this.role,
+            this.mapId,
+            this.matchMode,
+            this.mutatorSetting
+          );
+        }
       } else if (msg.type === 'select_perk') {
         const sender = this.players.get(fromPeerId);
         if (sender) this.applyPerkToPlayer(sender, msg.perk);
@@ -1724,6 +1826,8 @@ export class GameEngine {
         this.replaying = false;
         this.matchResultSent = false;
         this.localRailgunKills = 0;
+        this.localBossKills = 0;
+        this.localAbilitiesUsed = 0;
         this.matchTime = 0;
         this.hitMarkerTimer = 0;
         this.damageFlash = 0;
@@ -2187,30 +2291,34 @@ export class GameEngine {
         this.spawnBurst(ev.x, ev.y, '#fb7185', 3, 95, 'electric');
       }
     } else if (ev.kind === 'hit' && ev.x !== undefined && ev.y !== undefined) {
+      const dmg = ev.damage || 0;
+      const isCrit = dmg >= 55;
       if (ev.damage) {
         this.floatingTexts.push({
           id: `ft-${++this.ftCounter}`,
           x: ev.x + (Math.random() - 0.5) * 14,
           y: ev.y - 24,
-          vy: -58,
-          text: `${ev.damage}`,
-          color: ev.isShield ? '#38bdf8' : ev.damage >= 60 ? '#fb923c' : '#fef08a',
-          scale: ev.damage >= 60 ? 1.4 : ev.damage >= 30 ? 1.25 : 0.98,
-          life: 0.72,
-          maxLife: 0.72,
+          vy: isCrit ? -72 : -58,
+          text: isCrit ? `${ev.damage}!` : `${ev.damage}`,
+          color: ev.isShield ? '#38bdf8' : isCrit ? '#fb923c' : '#fef08a',
+          scale: isCrit ? 1.48 : dmg >= 30 ? 1.24 : 0.98,
+          life: isCrit ? 0.85 : 0.72,
+          maxLife: isCrit ? 0.85 : 0.72,
         });
       }
-      this.spawnBurst(ev.x, ev.y, ev.isShield ? '#38bdf8' : '#fb7185', 6, 170, 'spark');
+      this.spawnBurst(ev.x, ev.y, ev.isShield ? '#38bdf8' : isCrit ? '#fb923c' : '#fb7185', isCrit ? 9 : 6, isCrit ? 210 : 170, 'spark');
       if (ev.killerId === this.localId && ev.victimId !== this.localId) {
         gameAudio.playHit(false);
-        haptic(8);
-        this.hitMarkerTimer = 0.16;
+        haptic(dmg >= 45 ? 14 : 7);
+        if (dmg >= 55) this.shakeMag = Math.max(this.shakeMag, 5.5);
+        else if (dmg >= 25) this.shakeMag = Math.max(this.shakeMag, 2.5);
+        this.hitMarkerTimer = isCrit ? 0.2 : 0.16;
         this.hitMarkerKill = false;
       }
       if (ev.victimId === this.localId) {
-        this.damageFlash = 0.85;
-        this.shakeMag = Math.max(this.shakeMag, 6);
-        haptic(10);
+        this.damageFlash = Math.min(1, 0.45 + dmg * 0.012);
+        this.shakeMag = Math.max(this.shakeMag, clamp(3 + dmg * 0.14, 4, 14));
+        haptic(dmg >= 35 ? [14, 18, 12] : 10);
         if (ev.fromX !== undefined && ev.fromY !== undefined && lp) {
           const ang = Math.atan2(ev.fromY - lp.y, ev.fromX - lp.x);
           this.dirDamage.push({ angle: ang, timer: 0.75, maxTimer: 0.75 });
@@ -2670,23 +2778,35 @@ export class GameEngine {
           this.callbacks.onConnectionStatus('Connection to host stalled — waiting...');
         }
         this.inputSendAccum += dt;
+        const firingChanged = localInput.firing !== this.lastSentFiring;
         if (
           this.inputSendAccum >= 0.032 ||
+          firingChanged ||
           localInput.dash ||
           localInput.reload ||
-          localInput.firing ||
           localInput.throwGrenade ||
           localInput.useAbility ||
           localInput.useUlt
         ) {
           this.inputSendAccum = 0;
+          this.lastSentFiring = localInput.firing;
           this.net.sendToHost({ type: 'input', payload: localInput });
         }
+        const snapAge = clamp((performance.now() - this.lastSnapshotAt) / 1000, 0, 0.07);
         this.players.forEach((p) => {
           if (p.targetX !== undefined && p.targetY !== undefined) {
-            const blend = 1 - Math.exp(-16 * dt);
-            p.x += (p.targetX - p.x) * blend;
-            p.y += (p.targetY - p.y) * blend;
+            const predX = p.targetX + p.vx * snapAge;
+            const predY = p.targetY + p.vy * snapAge;
+            const distErr = Math.hypot(predX - p.x, predY - p.y);
+            if (distErr > 180) {
+              // Respawn or teleporter jump: snap immediately instead of sliding across walls
+              p.x = p.targetX;
+              p.y = p.targetY;
+            } else {
+              const blend = 1 - Math.exp(-18 * dt);
+              p.x += (predX - p.x) * blend;
+              p.y += (predY - p.y) * blend;
+            }
           }
           if (p.id === this.localId && p.alive) p.aimAngle = localInput.aimAngle;
           else if (p.targetAim !== undefined) {
@@ -2979,6 +3099,7 @@ export class GameEngine {
     const hero = HEROES[p.heroId];
     p.abilityCooldown = hero.abilityCooldown;
     p.abilityMaxCooldown = hero.abilityCooldown;
+    if (p.id === this.localId) this.localAbilitiesUsed += 1;
     this.emitGameEvent({ kind: 'ability', targetId: p.id, x: p.x, y: p.y, color: hero.color });
 
     if (p.heroId === 'commando') {
@@ -3099,14 +3220,15 @@ export class GameEngine {
         });
       }
     } else if (p.heroId === 'cyborg') {
-      // EMP Blast
+      // Overcharge Nova: EMP Blast + Full Shield Restore
+      p.shield = p.maxShield;
       this.emitGameEvent({ kind: 'explosion', x: p.x, y: p.y, radius: 220, color: '#38bdf8' });
       this.players.forEach((o) => {
         if (!o.alive || !this.isEnemy(p, o)) return;
         if (Math.hypot(o.x - p.x, o.y - p.y) <= 230) {
           o.shield = 0;
           o.slowTimer = 2.6;
-          this.applyDamage(o, 62, p.id, 'ability', o.x, o.y, p.x, p.y);
+          this.applyDamage(o, 58, p.id, 'ability', o.x, o.y, p.x, p.y);
         }
       });
     } else if (p.heroId === 'shadow') {
@@ -3137,7 +3259,19 @@ export class GameEngine {
         }
       });
     } else if (p.heroId === 'medic') {
-      // Revive Surge
+      // Sanctuary: Full heal + large regen dome
+      this.domes.push({
+        id: `sanc-${++this.hazardCounter}`,
+        ownerId: p.id,
+        team: p.team,
+        x: p.x,
+        y: p.y,
+        radius: 125,
+        life: 6.0,
+        maxLife: 6.0,
+        color: '#34d399',
+        isHealField: true,
+      });
       this.players.forEach((ally) => {
         if (!ally.alive || (ally.id !== p.id && this.isEnemy(p, ally))) return;
         ally.hp = ally.maxHp;
@@ -3146,9 +3280,9 @@ export class GameEngine {
         this.spawnBurst(ally.x, ally.y, '#34d399', 16, 180, 'heal');
       });
     } else if (p.heroId === 'pyro') {
-      // Meteor Inferno
+      // Meteor Inferno: 4 firebombs
       const targets = Array.from(this.players.values()).filter((o) => o.alive && this.isEnemy(p, o));
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 4; i++) {
         const t = targets[i % Math.max(1, targets.length)];
         const mx = t
           ? clamp(t.x + (Math.random() - 0.5) * 90, 70, ARENA_WIDTH - 70)
@@ -3302,11 +3436,13 @@ export class GameEngine {
           this.zombieSpawnTimer = Math.max(0.42, 1.35 - this.zombieWave * 0.08);
           const roll = Math.random();
           const kind =
-            this.zombieWave >= 3 && roll < 0.2
+            this.zombieWave >= 3 && roll < 0.18
               ? 'brute'
-              : this.zombieWave >= 2 && roll < 0.48
-                ? 'sprinter'
-                : 'walker';
+              : this.zombieWave >= 2 && roll < 0.38
+                ? 'spitter'
+                : this.zombieWave >= 2 && roll < 0.62
+                  ? 'sprinter'
+                  : 'walker';
           this.spawnZombie(kind);
         }
       } else {
@@ -3344,6 +3480,10 @@ export class GameEngine {
                   this.reloadTimers.delete(id);
                 }
               });
+              // Spawn Cyber Titan boss on every 3rd wave
+              if (this.zombieWave % 3 === 0) {
+                this.spawnZombie('boss');
+              }
             }
           }
         }
@@ -3405,7 +3545,11 @@ export class GameEngine {
         });
         this.players.forEach((p) => {
           if (!p.alive) return;
-          if (mt.ownerId && p.id === mt.ownerId) return;
+          if (mt.ownerId) {
+            if (p.id === mt.ownerId) return;
+            const owner = this.players.get(mt.ownerId);
+            if (owner?.isZombie && p.isZombie) return;
+          }
           if (Math.hypot(p.x - mt.x, p.y - mt.y) <= mt.radius + PLAYER_RADIUS) {
             this.applyDamage(
               p,
@@ -3557,42 +3701,142 @@ export class GameEngine {
         }
       }
 
-      // Zombie melee AI
+      // Zombie AI (walker, sprinter, brute, spitter, boss)
       if (p.isZombie) {
         const target = this.players.get(this.localId);
         if (target && target.alive) {
           const dx = target.x - p.x;
           const dy = target.y - p.y;
           const dist = Math.hypot(dx, dy);
+          const isSpitter = p.zombieKind === 'spitter';
+          const isBoss = p.zombieKind === 'boss';
+          const baseSpd = isBoss
+            ? 122
+            : p.zombieKind === 'sprinter'
+              ? 235
+              : p.zombieKind === 'brute'
+                ? 145
+                : isSpitter
+                  ? 152
+                  : 170;
           const spd =
-            (p.zombieKind === 'sprinter' ? 235 : p.zombieKind === 'brute' ? 145 : 170) *
+            baseSpd *
             (p.slowTimer > 0 ? 0.55 : 1) *
             (doubleSpeedMut ? 1.35 : 1);
           p.aimAngle = Math.atan2(dy, dx);
-          if (dist > 10) {
-            p.vx = (dx / dist) * spd;
-            p.vy = (dy / dist) * spd;
+
+          if (isSpitter) {
+            // Keep mid-range and strafe gently
+            if (dist > 310) {
+              p.vx = (dx / Math.max(1, dist)) * spd;
+              p.vy = (dy / Math.max(1, dist)) * spd;
+            } else if (dist < 175) {
+              p.vx = (-dx / Math.max(1, dist)) * spd * 0.78;
+              p.vy = (-dy / Math.max(1, dist)) * spd * 0.78;
+            } else {
+              const strafeSign = (parseInt(p.id.slice(4), 10) || 0) % 2 === 0 ? 1 : -1;
+              p.vx = (-dy / Math.max(1, dist)) * spd * 0.65 * strafeSign;
+              p.vy = (dx / Math.max(1, dist)) * spd * 0.65 * strafeSign;
+            }
             p.x += p.vx * dt;
             p.y += p.vy * dt;
-            p.walkPhase += dt * 13;
+            p.walkPhase += dt * 11;
+
+            p.botFireTimer = (p.botFireTimer ?? 1.2) - dt;
+            if (p.botFireTimer <= 0 && dist <= 520) {
+              p.botFireTimer = 2.05;
+              const ang = p.aimAngle;
+              this.projectiles.push({
+                id: `pr-${++this.projCounter}`,
+                ownerId: p.id,
+                weapon: 'plasma',
+                x: p.x + Math.cos(ang) * 20,
+                y: p.y + Math.sin(ang) * 20,
+                prevX: p.x,
+                prevY: p.y,
+                vx: Math.cos(ang) * 390,
+                vy: Math.sin(ang) * 390,
+                damage: 13,
+                radius: 7,
+                color: '#a3e635',
+                glow: '#65a30d',
+                life: 1.5,
+                maxLife: 1.5,
+                splashRadius: 0,
+                knockback: 45,
+              });
+            }
+          } else {
+            if (dist > 10) {
+              p.vx = (dx / dist) * spd;
+              p.vy = (dy / dist) * spd;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              p.walkPhase += dt * (isBoss ? 8 : 13);
+            }
+            if (isBoss) {
+              // Boss ranged 3-orb acid volley
+              p.botFireTimer = (p.botFireTimer ?? 1.8) - dt;
+              if (p.botFireTimer <= 0 && dist <= 620) {
+                p.botFireTimer = 2.75;
+                for (let s = -1; s <= 1; s++) {
+                  const ang = p.aimAngle + s * 0.24;
+                  this.projectiles.push({
+                    id: `pr-${++this.projCounter}`,
+                    ownerId: p.id,
+                    weapon: 'plasma',
+                    x: p.x + Math.cos(ang) * 28,
+                    y: p.y + Math.sin(ang) * 28,
+                    prevX: p.x,
+                    prevY: p.y,
+                    vx: Math.cos(ang) * 410,
+                    vy: Math.sin(ang) * 410,
+                    damage: 16,
+                    radius: 8.5,
+                    color: '#ef4444',
+                    glow: '#f97316',
+                    life: 1.65,
+                    maxLife: 1.65,
+                    splashRadius: 0,
+                    knockback: 75,
+                  });
+                }
+              }
+              // Boss telegraphed slam ring
+              p.abilityCooldown -= dt;
+              if (p.abilityCooldown <= 0) {
+                p.abilityCooldown = 4.5;
+                this.meteors.push({
+                  id: `boss-m-${++this.hazardCounter}`,
+                  x: clamp(target.x, 80, ARENA_WIDTH - 80),
+                  y: clamp(target.y, 80, ARENA_HEIGHT - 80),
+                  radius: 96,
+                  timer: 1.25,
+                  maxTimer: 1.25,
+                  ownerId: p.id,
+                });
+              }
+            }
           }
-          p.x = clamp(p.x, 22 + PLAYER_RADIUS, ARENA_WIDTH - 22 - PLAYER_RADIUS);
-          p.y = clamp(p.y, 22 + PLAYER_RADIUS, ARENA_HEIGHT - 22 - PLAYER_RADIUS);
+
+          const rad = isBoss ? PLAYER_RADIUS * 1.45 : PLAYER_RADIUS;
+          p.x = clamp(p.x, 22 + rad, ARENA_WIDTH - 22 - rad);
+          p.y = clamp(p.y, 22 + rad, ARENA_HEIGHT - 22 - rad);
           for (const w of ARENA_WALLS) {
-            const res = resolveCircleRect(p.x, p.y, PLAYER_RADIUS, w.x, w.y, w.w, w.h);
+            const res = resolveCircleRect(p.x, p.y, rad, w.x, w.y, w.w, w.h);
             p.x = res.x;
             p.y = res.y;
           }
           for (const mw of this.movingWalls) {
-            const res = resolveCircleRect(p.x, p.y, PLAYER_RADIUS, mw.x, mw.y, mw.w, mw.h);
+            const res = resolveCircleRect(p.x, p.y, rad, mw.x, mw.y, mw.w, mw.h);
             p.x = res.x;
             p.y = res.y;
           }
-          if (dist <= PLAYER_RADIUS * 2 + 6 && (this.fireCooldowns.get(p.id) || 0) <= 0) {
-            this.fireCooldowns.set(p.id, 0.72);
+          if (!isSpitter && dist <= rad + PLAYER_RADIUS + 8 && (this.fireCooldowns.get(p.id) || 0) <= 0) {
+            this.fireCooldowns.set(p.id, isBoss ? 0.92 : 0.72);
             this.applyDamage(
               target,
-              p.zombieKind === 'brute' ? 24 : p.zombieKind === 'sprinter' ? 11 : 14,
+              isBoss ? 30 : p.zombieKind === 'brute' ? 24 : p.zombieKind === 'sprinter' ? 11 : 14,
               p.id,
               'ability',
               target.x,
@@ -4478,6 +4722,18 @@ export class GameEngine {
       ) {
         attacker.hp = Math.min(attacker.maxHp, attacker.hp + Math.max(1, Math.round(amount * 0.22)));
       }
+      // Pyro passive: Ignite Rounds apply short burn on weapon hits
+      if (
+        attacker.heroId === 'pyro' &&
+        weapon !== 'burn' &&
+        weapon !== 'zone' &&
+        weapon !== 'lava' &&
+        victim.alive &&
+        victim.hp > 0
+      ) {
+        victim.burnTimer = Math.max(victim.burnTimer, 2.0);
+        victim.burnOwnerId = attacker.id;
+      }
     }
 
     this.emitGameEvent({
@@ -4581,6 +4837,8 @@ export class GameEngine {
         mode: this.matchMode,
         zombieWave: this.zombieWave,
         isRailgunKills: this.localRailgunKills,
+        bossKills: this.localBossKills,
+        abilitiesUsed: this.localAbilitiesUsed,
       });
     }
     this.emitHud();
@@ -4615,8 +4873,22 @@ export class GameEngine {
       attacker.ultCharge = Math.min(100, attacker.ultCharge + 24);
       attacker.recentKills = attacker.recentKills.filter((t) => this.time - t < 7.5);
       attacker.recentKills.push(this.time);
-      this.grantXp(attacker, victim.isZombie ? 38 : 65);
+      this.grantXp(attacker, victim.zombieKind === 'boss' ? 180 : victim.isZombie ? 38 : 65);
       if (attacker.id === this.localId && weapon === 'railgun') this.localRailgunKills += 1;
+      if (victim.zombieKind === 'boss') {
+        if (attacker.id === this.localId) this.localBossKills += 1;
+        this.emitGameEvent({ kind: 'explosion', x: victim.x, y: victim.y, radius: 135, color: '#ef4444' });
+        this.pickups.push({
+          id: `boss-pk-${++this.hazardCounter}`,
+          type: Math.random() < 0.5 ? 'weapon_rocket' : 'health',
+          x: victim.x,
+          y: victim.y,
+          active: true,
+          respawnTimer: 0,
+          bobPhase: 0,
+          isCrateDrop: true,
+        });
+      }
 
       if (this.matchMode === 'tdm' && !victim.isZombie) {
         this.teamKills[attacker.team] += 1;
@@ -5083,8 +5355,9 @@ export class GameEngine {
   }
 
   private render(): void {
-    const shakeX = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
-    const shakeY = this.shakeMag > 0.2 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+    const effShake = this.shakeMag * this.shakeScale;
+    const shakeX = effShake > 0.2 ? (Math.random() - 0.5) * effShake * 2 : 0;
+    const shakeY = effShake > 0.2 ? (Math.random() - 0.5) * effShake * 2 : 0;
     const lp = this.players.get(this.localId);
 
     this.playerListCache.length = 0;
@@ -5141,10 +5414,14 @@ export class GameEngine {
     const w = lp?.weapon || this.localWeapon;
     const wSpec = WEAPONS[w];
     let zombiesRemaining = this.zombieSpawnQueue;
+    let activeBoss: PlayerState | null = null;
     const playersSorted = Array.from(this.players.values())
       .filter((p) => {
         if (p.isZombie) {
-          if (p.alive) zombiesRemaining += 1;
+          if (p.alive) {
+            zombiesRemaining += 1;
+            if (p.zombieKind === 'boss') activeBoss = p;
+          }
           return false;
         }
         return true;
@@ -5215,6 +5492,9 @@ export class GameEngine {
       kothContested: !!this.kothZone?.contested,
       zombieWave: this.zombieWave,
       zombiesRemaining,
+      bossName: activeBoss ? (activeBoss as PlayerState).name : undefined,
+      bossHp: activeBoss ? Math.max(0, Math.round((activeBoss as PlayerState).hp)) : undefined,
+      bossMaxHp: activeBoss ? (activeBoss as PlayerState).maxHp : undefined,
       matchTime: this.matchTime,
       matchAwards: this.matchAwards,
       hasReplay: this.replayBuffer.length >= 4,

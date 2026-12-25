@@ -9,6 +9,7 @@ import {
   ProgressionData,
   getAccountXpForLevel,
   getFavoriteHero,
+  getRankTitle,
 } from '../game/progression';
 
 interface ProfileModalProps {
@@ -62,14 +63,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               L{progression.level}
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-display text-lg font-extrabold leading-none tracking-wide text-white">
-                  Profile &amp; Loadout
+                  {getRankTitle(progression.level)}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 font-mono-num text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/40">
                   <Coins className="h-3 w-3" />
                   {progression.coins}
                 </span>
+                {progression.loginStreak && progression.loginStreak > 0 ? (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-orange-500/20 px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-orange-300 ring-1 ring-orange-400/40">
+                    <Flame className="h-2.5 w-2.5" />
+                    {progression.loginStreak}d
+                  </span>
+                ) : null}
               </div>
               <div className="mt-1 flex items-center gap-2">
                 <div className="h-1.5 w-28 overflow-hidden rounded-full bg-slate-800 sm:w-40">

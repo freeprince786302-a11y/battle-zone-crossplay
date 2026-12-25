@@ -15,6 +15,7 @@ import {
   Monitor,
   Orbit,
   Play,
+  Settings,
   Share2,
   Smartphone,
   User,
@@ -61,6 +62,8 @@ interface LobbyScreenProps {
   phase: GamePhase;
   role: NetworkRole;
   roomCode: string;
+  localPeerId?: string;
+  initialJoinCode?: string;
   members: LobbyMember[];
   playerName: string;
   selectedHero: HeroId;
@@ -82,6 +85,7 @@ interface LobbyScreenProps {
   onToggleMute: () => void;
   onRequestFullscreen: () => void;
   onOpenProfile: () => void;
+  onOpenSettings?: () => void;
   onNameChange: (name: string) => void;
   onHeroSelect: (hero: HeroId) => void;
   onMapSelect: (map: MapId) => void;
@@ -91,6 +95,7 @@ interface LobbyScreenProps {
   onCreateRoom: () => void;
   onJoinRoom: (code: string) => void;
   onStartMatch: () => void;
+  onToggleReady?: () => void;
   onPractice: () => void;
   onLeaveRoom: () => void;
 }
@@ -122,6 +127,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   phase,
   role,
   roomCode,
+  localPeerId,
+  initialJoinCode,
   members,
   playerName,
   selectedHero,
@@ -143,6 +150,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onToggleMute,
   onRequestFullscreen,
   onOpenProfile,
+  onOpenSettings,
   onNameChange,
   onHeroSelect,
   onMapSelect,
@@ -152,6 +160,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   onCreateRoom,
   onJoinRoom,
   onStartMatch,
+  onToggleReady,
   onPractice,
   onLeaveRoom,
 }) => {
@@ -164,8 +173,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   const [mode, setMode] = useState<GameMode>('online');
-  const [joinOpen, setJoinOpen] = useState(false);
-  const [codeInput, setCodeInput] = useState('');
+  const [joinOpen, setJoinOpen] = useState(() => Boolean(initialJoinCode && initialJoinCode.length === 4));
+  const [codeInput, setCodeInput] = useState(() => (initialJoinCode || '').toUpperCase().slice(0, 4));
   const [copied, setCopied] = useState(false);
   const [imgErrors, setImgErrors] = useState<Record<string, boolean>>({});
   const copyTimerRef = useRef<number | null>(null);
@@ -196,16 +205,36 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
   };
 
   const handleShareCode = async () => {
-    const text = `Join my BATTLE ZONE CROSSPLAY room (PC & Mobile)! Code: ${roomCode}`;
+    let inviteUrl = '';
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('room', roomCode);
+      inviteUrl = url.toString();
+    } catch {
+      inviteUrl = '';
+    }
+    const text = inviteUrl
+      ? `Join my BATTLE ZONE CROSSPLAY room! Code: ${roomCode} — ${inviteUrl}`
+      : `Join my BATTLE ZONE CROSSPLAY room (PC & Mobile)! Code: ${roomCode}`;
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'BATTLE ZONE CROSSPLAY', text });
+        await navigator.share({ title: 'BATTLE ZONE CROSSPLAY', text, url: inviteUrl || undefined });
         return;
       } catch {
         // Fallback to copy
       }
     }
-    handleCopyCode();
+    try {
+      await navigator.clipboard.writeText(inviteUrl || roomCode);
+      setCopied(true);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
+    } catch {
+      handleCopyCode();
+    }
   };
 
   const handleKeyPress = (letter: string) => {
@@ -233,6 +262,7 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
         <img
           src={ARENA_BG_IMAGE}
           alt=""
+          decoding="async"
           referrerPolicy="no-referrer"
           className="h-full w-full object-cover opacity-38"
         />
@@ -348,6 +378,18 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <Volume2 className="h-4 w-4 text-cyan-300" />
             )}
           </button>
+
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open settings"
+              title="Settings"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900/78 text-slate-200 ring-1 ring-white/10 backdrop-blur-md transition-colors hover:bg-slate-800 active:scale-95 sm:h-9 sm:w-9 lg:h-10 lg:w-10"
+            >
+              <Settings className="h-4 w-4 text-slate-200" />
+            </button>
+          )}
         </div>
       </header>
 
@@ -370,8 +412,25 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-[11px] font-medium text-cyan-300">
-                      {role === 'host' ? 'Cross-Play Host Active' : 'Connected to Cross-Play Room'}
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-300">
+                      <span
+                        className={`inline-block h-2 w-2 rounded-full ${
+                          connectionError || connectionStatus === 'error'
+                            ? 'bg-rose-400'
+                            : connectionStatus.includes('Reconnect') || connectionStatus.includes('Creating')
+                              ? 'animate-pulse bg-amber-400'
+                              : 'bg-emerald-400'
+                        }`}
+                      />
+                      <span>
+                        {connectionError
+                          ? 'Connection issue'
+                          : connectionStatus.includes('Reconnect')
+                            ? connectionStatus
+                            : role === 'host'
+                              ? 'Host Online'
+                              : 'Connected to Host'}
+                      </span>
                     </p>
                     <h1 className="font-display text-2xl font-extrabold leading-tight tracking-wide text-white lg:text-3xl">
                       Squad Lobby
@@ -547,10 +606,13 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                       );
                     }
                     const hero = HEROES[member.heroId];
+                    const isReady = member.isHost ? true : Boolean(member.ready);
                     return (
                       <div
                         key={member.id}
-                        className="flex h-16 items-center gap-2.5 rounded-xl bg-slate-900/85 p-2 ring-1 ring-white/10 lg:h-20 lg:gap-3"
+                        className={`flex h-16 items-center gap-2.5 rounded-xl bg-slate-900/85 p-2 ring-1 lg:h-20 lg:gap-3 ${
+                          isReady ? 'ring-emerald-400/45' : 'ring-white/10'
+                        }`}
                       >
                         <div
                           className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-slate-800 lg:h-14 lg:w-14"
@@ -560,6 +622,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             <img
                               src={hero.avatar}
                               alt={hero.name}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               onError={() => setImgErrors((p) => ({ ...p, [hero.id]: true }))}
                               className="h-full w-full object-cover"
@@ -574,11 +638,22 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                           )}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <p className="truncate text-sm font-semibold text-white">
-                              {member.name}
-                            </p>
-                            {renderDeviceBadge(member.deviceType)}
+                          <div className="flex items-center justify-between gap-1">
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <p className="truncate text-sm font-semibold text-white">
+                                {member.name}
+                              </p>
+                              {renderDeviceBadge(member.deviceType)}
+                            </div>
+                            <span
+                              className={`font-mono-num shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold leading-none ${
+                                isReady
+                                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/40'
+                                  : 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35'
+                              }`}
+                            >
+                              {isReady ? 'READY' : 'WAIT'}
+                            </span>
                           </div>
                           <p className="truncate text-[11px] text-slate-400">
                             {hero.name}
@@ -609,11 +684,30 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                   className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-cyan-400 text-sm font-bold text-slate-950 transition-all hover:bg-cyan-300 active:scale-[0.98] lg:h-13 lg:text-base"
                 >
                   <Play className="h-4 w-4 fill-slate-950 lg:h-5 lg:w-5" />
-                  Start Match
+                  <span>
+                    Start Match{' '}
+                    {members.length > 1
+                      ? `(${members.filter((m) => m.isHost || m.ready).length}/${members.length} Ready)`
+                      : ''}
+                  </span>
                 </button>
               ) : (
-                <div className="flex h-11 w-full items-center justify-center rounded-xl bg-slate-900 text-xs font-medium text-cyan-200 ring-1 ring-white/10 lg:h-13 lg:text-sm">
-                  Waiting for host to start the match...
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleReady}
+                    className={`flex h-11 flex-1 items-center justify-center gap-1.5 rounded-xl text-sm font-extrabold transition-all active:scale-[0.98] lg:h-13 ${
+                      members.find((m) => m.id === localPeerId)?.ready
+                        ? 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+                        : 'bg-slate-800 text-cyan-200 ring-1 ring-cyan-400/45 hover:bg-slate-700'
+                    }`}
+                  >
+                    <Check className="h-4 w-4" />
+                    {members.find((m) => m.id === localPeerId)?.ready ? 'Ready!' : 'Tap When Ready'}
+                  </button>
+                  <span className="hidden text-[11px] font-medium text-slate-400 sm:inline whitespace-nowrap">
+                    Waiting for host...
+                  </span>
                 </div>
               )}
             </div>
@@ -690,6 +784,8 @@ export const LobbyScreen: React.FC<LobbyScreenProps> = ({
                             <img
                               src={hero.avatar}
                               alt={hero.name}
+                              loading="lazy"
+                              decoding="async"
                               referrerPolicy="no-referrer"
                               onError={() => setImgErrors((p) => ({ ...p, [hero.id]: true }))}
                               className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
